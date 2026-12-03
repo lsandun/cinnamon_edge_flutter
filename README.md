@@ -1,120 +1,78 @@
-# CinnaGrade AI — research prototype
+# CinnaGrade AI — single-model edge deployment and research evaluation
 
-## App interface preview
+## Current deployment direction
 
-![CinnaGrade AI Flutter interface preview](docs/images/cinnagrade-ui-preview.svg)
+The Flutter application is designed to run **one four-class ONNX classifier** for both Single Tree Scan and Batch Analysis. The research notebook separately trains and evaluates the multi-model teacher pipeline (YOLOv8s plus three High/Medium experts using a 2-out-of-3 vote) and distils its decisions into a single YOLOv8s student model for deployment.
 
-> **Preview note:** This is a source-derived UI illustration based on the current Flutter widgets and ONNX inference flow. The displayed grade and percentages are placeholders, not captured model results or measured accuracy. The app's actual Android release build/device validation is still documented as pending in [MODEL_DEPLOYMENT.md](MODEL_DEPLOYMENT.md).
+The single-model deployment filename is:
 
+`frozen_yolov8s_fp32_384.onnx`
 
-The current repository includes the clean-dataset ONNX model and SHA-bound deployment manifest. Extra Special log-bias 0.6 defaults ON for this model; original and corrected probabilities, paired evaluation, and research CSV exports are implemented. See [model deployment and validation](MODEL_DEPLOYMENT.md) for current behavior, checks, and limitations.
+The ONNX file and the matching `deployment_manifest.json` must always be copied together. The manifest binds the model SHA-256 to its tensor names, tensor shapes, probability/logit type, class order, preprocessing, and the student confidence-gate threshold. The loader verifies these settings rather than guessing them.
 
-## Android release builds with Flutter 3.47.7
+**Important:** until the final distilled Student ONNX is exported from Colab and copied into this repository, the current bundled ONNX file remains in place as a compatibility fallback. It is not silently relabelled as the distilled model.
 
-The Android build configuration uses Gradle **9.1.0**, Android Gradle Plugin (AGP) **9.0.1**, and Kotlin Gradle Plugin **2.3.20**, matching Flutter 3.47.7's recommended versions in its dependency validator. Use JDK **17 or 21**. The Gradle distribution is pinned with its official SHA-256 checksum.
+## Research teacher and 100% rejection coverage
 
-AGP 9 changes both the Android DSL and Kotlin integration. The project uses `android.newDsl=false` and `android.builtInKotlin=false`, following the Flutter 3.47.7 app template's compatibility settings for Flutter/native plugins. The explicit Kotlin plugin remains enabled. Java and Kotlin bytecode targets both use 17; Kotlin uses the typed `compilerOptions` DSL instead of deprecated `kotlinOptions`. These switches retain supported plugin interfaces; they do not bypass Flutter's build dependency validation.
+The multi-model research pipeline sends YOLO predictions to the recovery experts only when:
 
-From PowerShell in your existing checkout:
+- the YOLO top-1 class is High Quality or Medium Quality; and
+- the YOLO maximum class probability is below the confidence threshold frozen from Validation data.
+
+Every image that enters that rejected High/Medium subset is passed to all three experts and receives a 2-out-of-3 High/Medium decision. Therefore **automatic vote coverage is 100% conditional on being in that routed rejected subset** (unless a runtime/inference error is recorded). This does **not** mean 100% coverage of the full dataset, and it does not mean 100% accuracy. The decision can still be wrong.
+
+The single-model Flutter deployment does not execute the three experts or claim their 100% conditional routing coverage. It applies the Student model's own Validation-selected confidence gate and flags lower-confidence predictions for human review.
+
+## Flutter application behavior
+
+- One ONNX Runtime session is loaded and shared by Single Tree Scan and Batch Analysis.
+- The output class order is `extra_special, high_quality, low_quality, medium_quality`.
+- The app reads input/output tensor names, input/output shapes, output type, preprocessing and confidence threshold from `assets/models/deployment_manifest.json`.
+- No Extra Special log-bias is applied. The previous 0.6 bias and its UI switch are removed.
+- The Student export declares four normalized class probabilities. The app also supports a logits output when a manifest explicitly declares `output_type: logits`.
+- The confidence gate is not treated as accuracy. Accuracy is calculated only from images for which a human expert grade has been entered.
+
+### Report and share options
+
+The Research Evaluation panel keeps one latest record per unique image SHA-256 fingerprint when an expert grade has been entered. It can display and export:
+
+- overall accuracy and Wilson 95% confidence interval;
+- balanced accuracy, macro precision, macro recall, macro F1, and weighted F1;
+- multiclass Matthews correlation coefficient and Cohen's kappa;
+- confidence-gate coverage, accepted-subset accuracy, and flagged-subset accuracy;
+- per-class support, precision, recall, F1, specificity, TP, FP, FN, and TN;
+- a four-class confusion matrix (rows are expert/actual labels; columns are model predictions);
+- model version, model SHA-256, confidence threshold, image fingerprints, and inference timing.
+
+**Export Thesis Pack** shares three files: a detailed field-evaluation TXT report, a JSON report with the full text and individual expert-labelled records, and the prediction CSV. These are descriptive app/field observations; they do not replace the controlled, untouched Test-set results created by the Colab notebook.
+
+## Install the distilled Student model after Colab export
+
+When the app-ready Colab notebook finishes successfully, it writes:
+
+- `edge/distilled_single_model/frozen_yolov8s_fp32_384.onnx`
+- `edge/distilled_single_model/deployment_manifest.json`
+
+Copy both files into this Flutter repository's `assets/models/` directory, replacing the existing model and manifest as a pair. Do not copy the ONNX file without the generated manifest, and do not retain an old SHA-256 or old calibration value.
+
+The manifest's confidence threshold is selected using Student predictions and Validation labels **after** distillation. If the predeclared Validation target cannot be achieved, the notebook writes its explicitly marked fallback threshold and records that the target was not met. The Test split is not used for this threshold selection.
+
+## Build and verify on the target phone
+
+From PowerShell in the project checkout:
 
 ```powershell
-git pull --ff-only origin main
 flutter clean
 flutter pub get
+flutter analyze
+dart --disable-dart-dev test/research_prediction_test.dart
 flutter build apk --release
 ```
 
-Allow the Gradle command to finish. The first build after changing toolchains may spend time downloading Gradle, Maven dependencies, SDK/NDK components, and compiling plugins. `Running Gradle task 'assembleRelease'...` and compatibility warnings alone do not establish a failure. A completed build reports either its APK output or a concrete failure.
+The APK is expected at `build\app\outputs\flutter-apk\app-release.apk`.
 
-### NDK mismatch and Gradle daemon crash
+Install and test the APK on the Huawei Y7a. Confirm model load, camera/gallery scan, four displayed class probabilities, batch scan, CSV export, TXT/JSON report sharing, airplane-mode inference, device memory use, and real inference latency. Do not use Colab CPU timings as phone latency.
 
-The latest supplied log reports two separate problems: plugins require **NDK 28.2.13676358**, while the app previously pinned 27.0.12077973; the Java process then crashed and wrote `android/hs_err_pid15408.log`. The app now selects the required NDK explicitly. Install **NDK (Side by side) 28.2.13676358** using Android Studio's SDK Manager (SDK Tools > Show Package Details), and accept any SDK licenses. If the installed SDK command-line tools are on PATH, the equivalent is:
+## Validation limitation
 
-```powershell
-sdkmanager.bat "ndk;28.2.13676358"
-```
-
-The Gradle daemon previously allowed an 8 GB heap plus 4 GB metaspace, in addition to Flutter, native tools, and Kotlin. The checked-in defaults now cap the heap at 2 GB, metaspace at 1 GB, and Gradle workers at two. Kotlin now compiles inside the same memory-limited Gradle process instead of starting a separate compiler daemon. The supplied fatal-error report confirmed a native-memory allocation failure on a machine with about 7 GB RAM while running with the previous 8 GB heap / 4 GB metaspace limits. The smaller limits reduce memory pressure; they do not guarantee that every future memory error is resolved. No Gradle/Kotlin warning suppression or validation bypass is enabled. The isolated Android configuration check passed with the corrected NDK setting, a measured daemon maximum heap of 2,147,483,648 bytes, and a worker limit of two. ES-bias unit checks also passed. This validates the applied configuration, not NDK installation, the complete Flutter APK build, or the Windows JVM crash fix.
-
-After pulling the update, stop existing daemons for this Gradle version before rebuilding:
-
-```powershell
-if (Test-Path .\android\gradlew.bat) {
-    Push-Location .\android
-    .\gradlew.bat --stop
-    Pop-Location
-}
-flutter pub get
-flutter build apk --release
-```
-
-### Kotlin incremental-cache registration failure
-
-The latest failure is `:flutter_onnxruntime:compileReleaseKotlin`: `Could not close incremental caches` with `Storage ... is already registered`. Its stack trace enters Kotlin's daemon and incremental cache code. This does not identify an error in the app's Dart prediction logic, and another NDK/AGP upgrade is not the targeted fix.
-
-`android/gradle.properties` now sets `kotlin.incremental=false` and `kotlin.compiler.execution.strategy=in-process`. This bypasses the failing incremental compiler-cache path and avoids a separate Kotlin daemon, while preserving compilation checks and the current plugin versions. Kotlin source changes require full recompilation, so subsequent Kotlin builds may be slower. Gradle's ordinary task up-to-date checks still apply.
-
-Validation: an isolated JVM fixture compiled using Gradle 9.1.0, Kotlin 2.3.20, JDK 21, and the repository's Gradle properties. Both compiler runs reported `incremental=false` and `IN_PROCESS`. After changing the source, the second compilation produced and executed the updated class; no `caches-jvm` tables were generated. ES-bias unit checks also passed. This is a Linux JVM compiler smoke check, not a reproduction of the Windows failure or a complete Flutter Android APK build.
-
-For the first retry after this update, close this project's IDE/debug session to release files, pull the update, stop old Gradle daemons, and discard the generated project caches once:
-
-```powershell
-git pull --ff-only origin main
-if (Test-Path .\android\gradlew.bat) {
-    Push-Location .\android
-    .\gradlew.bat --stop
-    Pop-Location
-}
-flutter clean
-if (Test-Path .\android\.gradle) {
-    Remove-Item -LiteralPath .\android\.gradle -Recurse -Force -ErrorAction Stop
-}
-flutter pub get
-flutter build apk --release
-```
-
-If a cleanup reports a locked file, release the process using this checkout before continuing. These commands target generated files in this checkout; they preserve model assets, source files, downloaded package dependencies, and global Gradle distributions.
-
-There is no need to repeat `flutter clean` on every retry. If it reports a locked `.dart_tool`, stop this project's running/debug session and close the editor using it before cleaning. The lock warning in the supplied log did not prevent `flutter pub get` from completing.
-
-If Java crashes again, retain the new `android/hs_err_pid*.log` and the referenced Gradle daemon log before retrying. The fatal-error report's opening section (JRE version, problematic frame, exception or allocation failure) distinguishes native-memory exhaustion from a JVM/native-library crash. A remaining daemon crash must not be labelled fixed merely because the NDK mismatch is resolved. Custom settings in your user `.gradle/gradle.properties` can override repository memory settings. To capture a diagnostic build with visible progress:
-
-```powershell
-flutter build apk --release -v 2>&1 | Tee-Object -FilePath android-build.log
-```
-
-A successful build writes `build\app\outputs\flutter-apk\app-release.apk`. `flutter pub get` may update local package resolutions to match your installed Flutter SDK. The Android SDK, platform/build tools, and any NDK requested by Flutter/plugins must be installed and their licenses accepted. Use `flutter doctor -v` to identify missing local prerequisites. Do not use `--android-skip-build-dependency-validation` as the fix.
-
-Version requirements were checked against [Flutter 3.47.7's dependency validator](https://github.com/flutter/flutter/blob/3.47.7/packages/flutter_tools/gradle/src/main/kotlin/DependencyVersionChecker.kt), [compatibility tables](https://github.com/flutter/flutter/blob/3.47.7/packages/flutter_tools/lib/src/android/gradle_utils.dart), and the official [Gradle properties template](https://github.com/flutter/flutter/blob/3.47.7/packages/flutter_tools/templates/app/android.tmpl/gradle.properties.tmpl). This update replaces the previously supported 8.14.3 / 8.11.1 / 2.2.20 combination to address Flutter's advance support warnings.
-
-Validation of this update: the Gradle 9.1.0 archive passed its official SHA-256 check and ran on JDK 21. An isolated Gradle task loaded the actual AGP 9.0.1 and Kotlin 2.3.20 plugins successfully. A second isolated Android application configuration, derived from the app Gradle script with Flutter values supplied as constants, successfully applied both plugins and the Java/Kotlin 17 DSL. ES-bias unit checks passed. This does not compile the actual Flutter application or validate an APK/device.
-
-The compatibility switches above emit AGP/Kotlin deprecation warnings about a future migration; those warnings may remain and are not build failures. This update addresses the three version-support warnings in the supplied log without hiding warnings. The minimum Android SDK remains 24. The required native toolchain is NDK 28.2.13676358, matching the resolved Flutter/native plugins.
-
-A complete cloud APK build remains unverified: downloading the Flutter 3.47.7 Dart SDK was denied by the cloud proxy with HTTP 403, and a complete Android platform SDK is not installed. Run the commands above on your configured Windows machine and let the build complete.
-
-The historical setup notes below refer to the earlier source ZIP. Their missing-model warning and temperature calibration do not describe the current bundled deployment.
-
-# Cinnamon Edge AI — Flutter prototype
-
-**Important:** This ZIP contains Flutter source code; it intentionally does NOT contain the user's private 20.34 MB ONNX model. It has not been built on a local Android device in this environment. Dart/plugin compatibility and ONNX I/O must be checked on the user's system before a working-device claim.
-
-## Setup on Windows
-
-1. Install Flutter & Android Studio. Open Windows PowerShell.
-2. `flutter create cinnamon_edge` (or `flutter create . --platforms android` if applying inside the project directory).
-3. Copy this ZIP's `lib/main.dart`, `pubspec.yaml`, and `assets/` into the generated Flutter project. Preserve generated android/gradle files.
-4. From Google Drive Experiment21 `20261015_162548`, download `frozen_yolov8s_fp32_384.onnx` and place it at `assets/models/frozen_yolov8s_fp32_384.onnx`.
-5. Confirm ONNX input name is `images` (if not, change `inputName` near top of main.dart); output must be a batch of 4 logits or 4 probabilities in order `extra_special, high_quality, low_quality, medium_quality`.
-6. Add `android/app/proguard-rules.pro` text: `-keep class ai.onnxruntime.** { *; }`. Ensure Android project uses camera permission where required.
-7. `flutter pub get` then `flutter run` on Android. Flutter version may require package upgrades; latest image_picker release requires Flutter >=3.41, so older compatible ^1.1.2 is pinned here.
-8. Select Camera/Gallery. After a prediction choose optional expert-confirmed label and Save; Share CSV for research.
-
-## Caveats
-
-- Captured photos are processed with letterbox 384px RGB padding 128, CHW normalized 0..1, EXIF orientation baked. Compare image tensor and probabilities with Python reference before trusting labels.
-- Calibrated temperature=1.457365 and threshold=0.52 came from reused validation and are NOT field-proven.
-- CSV keeps predicted labels and times for each saved image, but accuracy is computed ONLY from explicitly expert-verified entries. No pseudo-accuracy is fabricated.
-- Timings are wall-clock app preprocessing and ONNX session run; not phone power, not startup time; record phone model separately.
-- Prediction log rows are written only when tapping Save; do not repeatedly tap Save for the same image.
-- ONNX Runtime Flutter package requires Android-specific setup documented at https://pub.dev/packages/flutter_onnxruntime .
+The app's Lanczos-3 resize follows the notebook's RGB letterbox geometry and PIL-style Lanczos filter. Cross-language pixel/probability parity must still be measured using shared reference-image fixtures and the exported ONNX model. The app-side static changes and manifest contract alone do not prove Android APK compatibility, model accuracy, or phone latency. A real Flutter build and Huawei Y7a test are still required.
