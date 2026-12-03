@@ -1,4 +1,4 @@
-import 'dart:convert' show utf8, jsonDecode, jsonEncode;
+import 'dart:convert' show utf8, jsonDecode, JsonEncoder;
 import 'dart:io' show File, Directory;
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
