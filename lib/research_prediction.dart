@@ -1,63 +1,63 @@
 import 'dart:math' as math;
 
-// This ordering must match the four output channels of the exported ONNX model.
+// This order is the ONNX classifier's output contract, not alphabetical order.
 const List<String> kClasses = [
-  'extra_special',
-  'high_quality',
-  'low_quality',
-  'medium_quality',
+  'extra_special', 'high_quality', 'low_quality', 'medium_quality',
 ];
-
 const double kGateThreshold = 0.52;
+const double extraSpecialBias = 0.6;
 
-void validateProbabilities(List<double> probabilities) {
-  if (probabilities.length != kClasses.length ||
-      probabilities.any((value) =>
-          !value.isFinite || value < 0.0 || value > 1.0) ||
-      (probabilities.fold<double>(0.0, (sum, value) => sum + value) - 1.0)
-              .abs() >
-          1e-5) {
+void validateProbabilities(List<double> p) {
+  if (p.length != 4 || p.any((v) => !v.isFinite || v < 0 || v > 1) ||
+      (p.fold<double>(0, (a, b) => a + b) - 1).abs() > 1e-5) {
     throw StateError('Expected four finite, normalized class probabilities.');
   }
 }
 
-/// Converts model logits to probabilities, or validates probabilities as-is.
-List<double> modelProbabilities(
-  List<double> values, {
-  required bool outputsProbabilities,
-}) {
-  if (values.length != kClasses.length ||
-      values.any((value) => !value.isFinite)) {
+/// Reweight probabilities only after softmax; never apply softmax twice.
+List<double> applyExtraSpecialBias(List<double> p, {double bias = extraSpecialBias}) {
+  validateProbabilities(p);
+  if (!bias.isFinite || bias.abs() > 20) {
+    throw ArgumentError('ES log-bias must be finite and within [-20, 20].');
+  }
+  final adjusted = List<double>.from(p);
+  adjusted[0] *= math.exp(bias);
+  final total = adjusted.fold<double>(0, (a, b) => a + b);
+  final corrected = adjusted.map((v) => v / total).toList();
+  validateProbabilities(corrected);
+  return corrected;
+}
+
+List<double> modelProbabilities(List<double> values, {required bool outputsProbabilities}) {
+  if (values.length != 4 || values.any((v) => !v.isFinite)) {
     throw StateError('ONNX output must contain exactly four finite values.');
   }
   if (outputsProbabilities) {
     validateProbabilities(values);
     return List<double>.from(values);
   }
-
   final maximum = values.reduce(math.max);
-  final exponentials =
-      values.map((value) => math.exp(value - maximum)).toList();
-  final total = exponentials.fold<double>(0.0, (sum, value) => sum + value);
-  final probabilities =
-      exponentials.map((value) => value / total).toList();
-  validateProbabilities(probabilities);
-  return probabilities;
+  final exp = values.map((v) => math.exp(v - maximum)).toList();
+  final total = exp.fold<double>(0, (a, b) => a + b);
+  final p = exp.map((v) => v / total).toList();
+  validateProbabilities(p);
+  return p;
 }
 
-int topClass(List<double> probabilities) {
-  validateProbabilities(probabilities);
-  var bestIndex = 0;
-  for (var index = 1; index < probabilities.length; index++) {
-    if (probabilities[index] > probabilities[bestIndex]) {
-      bestIndex = index;
-    }
+int topClass(List<double> p) {
+  validateProbabilities(p);
+  var best = 0;
+  for (var i = 1; i < p.length; i++) {
+    if (p[i] > p[best]) best = i;
   }
-  return bestIndex;
+  return best;
 }
 
 class Result {
-  final List<double> probs;
+  final List<double> rawProbs;
+  final List<double> correctedProbs;
+  final bool biasEnabled;
+  final double bias;
   final String modelVersion;
   final String modelSha256;
   final String runtimePlatform;
@@ -69,240 +69,93 @@ class Result {
   final String imageFingerprint;
   final DateTime timestamp;
 
-  Result({
-    required List<double> probs,
-    required this.modelVersion,
-    required this.modelSha256,
-    required this.runtimePlatform,
-    required this.inferenceProvider,
-    required this.preprocessMs,
-    required this.inferenceMs,
-    required this.postprocessingMs,
-    required this.totalMs,
-    required this.imageFingerprint,
-    DateTime? timestamp,
-  })  : probs = List.unmodifiable(probs),
-        timestamp = timestamp ?? DateTime.now().toUtc() {
-    validateProbabilities(this.probs);
-  }
+  Result({required List<double> rawProbs, required List<double> correctedProbs,
+    required this.biasEnabled, required this.bias, required this.modelVersion,
+    required this.modelSha256, required this.runtimePlatform,
+    required this.inferenceProvider, required this.preprocessMs,
+    required this.inferenceMs, required this.postprocessingMs,
+    required this.totalMs, required this.imageFingerprint, DateTime? timestamp})
+    : rawProbs = List.unmodifiable(rawProbs),
+      correctedProbs = List.unmodifiable(correctedProbs),
+      timestamp = timestamp ?? DateTime.now().toUtc();
 
-  String get label => kClasses[topClass(probs)];
-  double get confidence => probs[topClass(probs)];
+  String get rawLabel => kClasses[topClass(rawProbs)];
+  String get correctedLabel => kClasses[topClass(correctedProbs)];
+  double get rawConfidence => rawProbs[topClass(rawProbs)];
+  double get correctedConfidence => correctedProbs[topClass(correctedProbs)];
+  List<double> get probs => biasEnabled ? correctedProbs : rawProbs;
+  String get label => biasEnabled ? correctedLabel : rawLabel;
+  double get confidence => biasEnabled ? correctedConfidence : rawConfidence;
   bool get accepted => confidence >= kGateThreshold;
 
-  static const csvHeader =
-      'timestamp_utc,image_filename,image_fingerprint,model_version,model_sha256,'
-      'predicted_grade,confidence,prob_extra_special,prob_high_quality,'
-      'prob_low_quality,prob_medium_quality,expert_grade,is_correct,'
-      'preprocessing_ms,inference_ms,postprocessing_ms,total_latency_ms,'
-      'runtime_platform,inference_provider,model_load_status';
+  Result withBiasEnabled(bool enabled) => Result(
+    rawProbs: rawProbs, correctedProbs: correctedProbs, biasEnabled: enabled,
+    bias: bias, modelVersion: modelVersion, modelSha256: modelSha256,
+    runtimePlatform: runtimePlatform, inferenceProvider: inferenceProvider,
+    preprocessMs: preprocessMs, inferenceMs: inferenceMs,
+    postprocessingMs: postprocessingMs, totalMs: totalMs,
+    imageFingerprint: imageFingerprint, timestamp: timestamp,
+  );
+
+  static const csvHeader = 'timestamp_utc,image_filename,image_fingerprint,model_version,model_sha256,extra_special_bias,bias_enabled,raw_predicted_grade,raw_confidence,corrected_predicted_grade,corrected_confidence,final_predicted_grade,raw_prob_extra,raw_prob_high,raw_prob_low,raw_prob_medium,corrected_prob_extra,corrected_prob_high,corrected_prob_low,corrected_prob_medium,expert_grade,raw_is_correct,corrected_is_correct,preprocessing_ms,inference_ms,postprocessing_ms,total_latency_ms,runtime_platform,inference_provider,model_load_status';
 
   String csvRow(String filename, {String expertGrade = ''}) {
     if (expertGrade.isNotEmpty && !kClasses.contains(expertGrade)) {
       throw ArgumentError('Unknown expert grade.');
     }
-
-    // A blank correctness value means that no expert label was provided.
+    // Empty correctness cells preserve the distinction between unlabelled and wrong.
     final values = <Object>[
-      timestamp.toUtc().toIso8601String(),
-      filename,
-      imageFingerprint,
-      modelVersion,
-      modelSha256,
-      label,
-      confidence,
-      ...probs,
-      expertGrade,
-      expertGrade.isEmpty ? '' : (expertGrade == label ? 1 : 0),
-      preprocessMs,
-      inferenceMs,
-      postprocessingMs,
-      totalMs,
-      runtimePlatform,
-      inferenceProvider,
-      'loaded',
+      timestamp.toUtc().toIso8601String(), filename, imageFingerprint,
+      modelVersion, modelSha256, bias, biasEnabled, rawLabel, rawConfidence,
+      correctedLabel, correctedConfidence, label, ...rawProbs, ...correctedProbs,
+      expertGrade, expertGrade.isEmpty ? '' : (expertGrade == rawLabel ? 1 : 0),
+      expertGrade.isEmpty ? '' : (expertGrade == correctedLabel ? 1 : 0),
+      preprocessMs, inferenceMs, postprocessingMs, totalMs, runtimePlatform,
+      inferenceProvider, 'loaded',
     ];
-    return values
-        .map((value) => '"\${value.toString().replaceAll('"', '""')}"')
-        .join(',');
+    return values.map((v) => '"${v.toString().replaceAll('"', '""')}"').join(',');
   }
 }
 
-/// Produces a detailed field-evaluation report from unique expert-labelled images.
-///
-/// This is a descriptive field report. It is not a substitute for the held-out
-/// Test results generated by the Colab research notebook.
+/// Report paired raw/corrected metrics on the same unique, expert-labelled images.
 class ResearchEvaluation {
   final Map<String, (Result, String)> _images = {};
-
-  bool get hasData => _images.isNotEmpty;
-  int get imageCount => _images.length;
-
   void record(Result result, String expertGrade) {
     if (kClasses.contains(expertGrade)) {
-      // Keep only the latest expert label and prediction for each image.
       _images[result.imageFingerprint] = (result, expertGrade);
     }
   }
 
-  String report({
-    String modelVersion = 'unknown',
-    String modelSha256 = '',
-  }) {
-    if (_images.isEmpty) {
-      return 'No expert-verified images have been saved yet.';
-    }
-
-    final matrix =
-        List.generate(kClasses.length, (_) => List<int>.filled(kClasses.length, 0));
-    var acceptedCount = 0;
-    var acceptedCorrect = 0;
-    var rejectedCount = 0;
-    var rejectedCorrect = 0;
-
-    for (final entry in _images.values) {
-      final result = entry.$1;
-      final actualIndex = kClasses.indexOf(entry.$2);
-      final predictedIndex = kClasses.indexOf(result.label);
-      matrix[actualIndex][predictedIndex]++;
-
-      if (result.accepted) {
-        acceptedCount++;
-        if (actualIndex == predictedIndex) acceptedCorrect++;
-      } else {
-        rejectedCount++;
-        if (actualIndex == predictedIndex) rejectedCorrect++;
+  String report() {
+    if (_images.isEmpty) return 'No expert-verified images yet.';
+    final lines = <String>['${_images.length} unique expert-verified images (latest label per fingerprint).'];
+    for (final corrected in [false, true]) {
+      final matrix = List.generate(4, (_) => List.filled(4, 0));
+      for (final entry in _images.values) {
+        matrix[kClasses.indexOf(entry.$2)][kClasses.indexOf(
+          corrected ? entry.$1.correctedLabel : entry.$1.rawLabel)]++;
       }
-    }
-
-    final total = _images.length;
-    var correct = 0;
-    var macroPrecision = 0.0;
-    var macroRecall = 0.0;
-    var macroF1 = 0.0;
-    var weightedF1 = 0.0;
-    var presentClassRecallSum = 0.0;
-    var presentClassCount = 0;
-    final classLines = <String>[];
-
-    final rowTotals = List<int>.generate(
-      kClasses.length,
-      (index) => matrix[index].fold<int>(0, (sum, value) => sum + value),
-    );
-    final columnTotals = List<int>.generate(
-      kClasses.length,
-      (index) => matrix.fold<int>(0, (sum, row) => sum + row[index]),
-    );
-
-    for (var index = 0; index < kClasses.length; index++) {
-      final truePositive = matrix[index][index];
-      correct += truePositive;
-      final support = rowTotals[index];
-      final predicted = columnTotals[index];
-      final precision = predicted == 0 ? 0.0 : truePositive / predicted;
-      final recall = support == 0 ? 0.0 : truePositive / support;
-      final f1 = precision + recall == 0.0
-          ? 0.0
-          : 2.0 * precision * recall / (precision + recall);
-
-      macroPrecision += precision / kClasses.length;
-      macroRecall += recall / kClasses.length;
-      macroF1 += f1 / kClasses.length;
-      weightedF1 += f1 * support / total;
-      if (support > 0) {
-        presentClassRecallSum += recall;
-        presentClassCount++;
+      var correct = 0;
+      var macroF1 = 0.0;
+      final scores = <String>[];
+      for (var i = 0; i < 4; i++) {
+        final tp = matrix[i][i];
+        correct += tp;
+        final support = matrix[i].reduce((a, b) => a + b);
+        final predicted = matrix.fold<int>(0, (a, row) => a + row[i]);
+        final precision = predicted == 0 ? 0.0 : tp / predicted;
+        final recall = support == 0 ? 0.0 : tp / support;
+        final f1 = precision + recall == 0 ? 0.0 : 2 * precision * recall / (precision + recall);
+        macroF1 += f1 / 4;
+        scores.add('${kClasses[i]} (n=$support): P=${precision.toStringAsFixed(3)}, R=${recall.toStringAsFixed(3)}, F1=${f1.toStringAsFixed(3)}');
       }
-
-      classLines.add(
-        '\${kClasses[index]}: support=$support, predicted=$predicted, '
-        'precision=\${precision.toStringAsFixed(4)}, '
-        'recall=\${recall.toStringAsFixed(4)}, '
-        'f1=\${f1.toStringAsFixed(4)}',
-      );
+      lines.add('${corrected ? 'Corrected' : 'Original'} accuracy: ${(100 * correct / _images.length).toStringAsFixed(1)}% ($correct/${_images.length})');
+      lines.addAll(scores);
+      lines.add('Macro F1 (all four classes): ${macroF1.toStringAsFixed(3)}');
+      lines.add('Confusion matrix: rows=expert, columns=prediction; class order: ${kClasses.join(', ')}');
+      lines.addAll(matrix.map((row) => row.join(', ')));
     }
-
-    final accuracy = correct / total;
-    final balancedAccuracy =
-        presentClassCount == 0 ? 0.0 : presentClassRecallSum / presentClassCount;
-    final coverage = acceptedCount / total;
-    final acceptedAccuracy =
-        acceptedCount == 0 ? 0.0 : acceptedCorrect / acceptedCount;
-    final rejectedAccuracy =
-        rejectedCount == 0 ? 0.0 : rejectedCorrect / rejectedCount;
-
-    final sumRowSquares =
-        rowTotals.fold<int>(0, (sum, value) => sum + value * value).toDouble();
-    final sumColumnSquares =
-        columnTotals.fold<int>(0, (sum, value) => sum + value * value).toDouble();
-    var traceProduct = 0.0;
-    for (var index = 0; index < kClasses.length; index++) {
-      traceProduct += rowTotals[index] * columnTotals[index];
-    }
-    final nSquared = total * total.toDouble();
-    final mccNumerator = correct * total - traceProduct;
-    final mccDenominator = math.sqrt(
-      (nSquared - sumColumnSquares) * (nSquared - sumRowSquares),
-    );
-    final mcc = mccDenominator == 0.0 ? 0.0 : mccNumerator / mccDenominator;
-    final expectedAgreement = traceProduct / nSquared;
-    final kappaDenominator = 1.0 - expectedAgreement;
-    final kappa = kappaDenominator == 0.0
-        ? 0.0
-        : (accuracy - expectedAgreement) / kappaDenominator;
-
-    final lines = <String>[
-      'CINNAGRADE AI – EXPERT-LABELLED FIELD EVALUATION',
-      'Generated (UTC): \${DateTime.now().toUtc().toIso8601String()}',
-      '',
-      'MODEL INFORMATION',
-      'Model version: $modelVersion',
-      'Model SHA-256: \${modelSha256.isEmpty ? "not available" : modelSha256}',
-      'Class order: \${kClasses.join(", ")}',
-      'Confidence gate: \${(kGateThreshold * 100).toStringAsFixed(1)}%',
-      '',
-      'EVALUATION SCOPE',
-      'Unique expert-labelled images: $total',
-      'Duplicate image fingerprints are counted once; the latest saved record is used.',
-      'Ground truth: grade selected in the app by the human reviewer.',
-      '',
-      'OVERALL PERFORMANCE',
-      'Correct predictions: $correct / $total',
-      'Accuracy: \${(accuracy * 100).toStringAsFixed(2)}%',
-      'Balanced accuracy: \${(balancedAccuracy * 100).toStringAsFixed(2)}%',
-      'Macro precision: \${macroPrecision.toStringAsFixed(4)}',
-      'Macro recall: \${macroRecall.toStringAsFixed(4)}',
-      'Macro F1-score: \${macroF1.toStringAsFixed(4)}',
-      'Weighted F1-score: \${weightedF1.toStringAsFixed(4)}',
-      'Multiclass Matthews correlation coefficient: \${mcc.toStringAsFixed(4)}',
-      'Cohen kappa: \${kappa.toStringAsFixed(4)}',
-      '',
-      'CONFIDENCE-GATE COVERAGE',
-      'Accepted: $acceptedCount / $total (\${(coverage * 100).toStringAsFixed(2)}%)',
-      'Accepted-subset accuracy: \${(acceptedAccuracy * 100).toStringAsFixed(2)}%',
-      'Flagged for review: $rejectedCount / $total',
-      'Flagged-subset accuracy: \${(rejectedAccuracy * 100).toStringAsFixed(2)}%',
-      '',
-      'PER-CLASS PERFORMANCE',
-      ...classLines,
-      '',
-      'CONFUSION MATRIX',
-      'Rows = expert grade (actual); columns = model prediction.',
-      'Class order: \${kClasses.join(", ")}',
-      'Actual\\\\Predicted,\${kClasses.join(",")}',
-      ...List<String>.generate(
-        kClasses.length,
-        (index) => '\${kClasses[index]},\${matrix[index].join(",")}',
-      ),
-      '',
-      'INTERPRETATION AND LIMITATIONS',
-      '- Confidence is not the same as accuracy.',
-      '- Coverage is the proportion of saved expert-labelled images whose maximum class probability meets the configured gate.',
-      '- These app results are field observations on the images entered and labelled in the app; they are not the controlled held-out Test results from the thesis notebook.',
-      '- Do not claim 100% majority-vote coverage from this single-model app. Majority voting is a separate teacher/research pipeline.',
-      '- Report the number of expert-labelled images and class supports alongside all metrics.',
-    ];
-
+    lines.add('Descriptive sample results, not guaranteed field accuracy. Undefined precision/recall use 0; absent classes have support 0.');
     return lines.join('\n');
   }
 }
