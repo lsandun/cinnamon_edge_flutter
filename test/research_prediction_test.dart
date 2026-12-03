@@ -33,7 +33,7 @@ Result sample({
     probs: values,
     gateThreshold: gate,
     modelVersion: 'distilled-student-test',
-    modelSha256: 'a' * 64,
+    modelSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     runtimePlatform: 'test',
     inferenceProvider: 'CPU',
     preprocessMs: 3,
@@ -99,7 +99,7 @@ void main() {
     probs: [0.05, 0.10, 0.05, 0.80],
     gateThreshold: 0.52,
     modelVersion: 'distilled-student-test',
-    modelSha256: 'a' * 64,
+    modelSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     runtimePlatform: 'test',
     inferenceProvider: 'CPU',
     preprocessMs: 3,
@@ -111,7 +111,7 @@ void main() {
 
   check(correct.label == 'high_quality', 'Top-class mapping is incorrect.');
   check(correct.accepted, 'High-confidence example should pass the gate.');
-  check(!wrong.accepted == false, 'The second sample should be accepted at this confidence.');
+  check(wrong.accepted, 'The second sample should be accepted at this confidence.');
 
   final csv = correct.csvRow('tree,"one.jpg', expertGrade: 'high_quality');
   check(csv.contains('"tree,""one.jpg"'), 'CSV field escaping failed.');
@@ -131,7 +131,7 @@ void main() {
       'Duplicate fingerprints must be counted only once.');
   final report = evaluation.report(
     modelVersion: 'distilled-student-test',
-    modelSha256: 'a' * 64,
+    modelSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   );
   check(report.contains('Unique expert-labelled images: 2'),
       'Report must disclose evaluation sample size.');
@@ -148,7 +148,7 @@ void main() {
 
   final json = evaluation.jsonData(
     modelVersion: 'distilled-student-test',
-    modelSha256: 'a' * 64,
+    modelSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   );
   check(json['record_count'] == 2,
       'JSON report must contain unique expert-labelled records.');
