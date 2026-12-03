@@ -1718,7 +1718,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
                     // Acceptance status text
                     Text(
                       _result!.accepted
-                          ? '✅ Meets research confidence gate (≥ 52%)'
+                          ? '✅ Meets research confidence gate (≥ ${(_result!.gateThreshold * 100).toStringAsFixed(1)}%)'
                           : '⚠️ Uncertain — retake photo or request expert grading',
                       style: TextStyle(
                         fontSize: 12,
@@ -1746,7 +1746,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
 
                     // 4-Class Probabilities
                     const Text(
-                      'Class probabilities: Original / Corrected',
+                      'Single-model class probabilities',
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
@@ -2027,7 +2027,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              'Input: ${_engine.modelInputWidth}x${_engine.modelInputHeight} NCHW | Confidence gate: 0.52 | Single YOLOv8s-cls ONNX\n'
+              'Input: ${_engine.modelInputWidth}x${_engine.modelInputHeight} NCHW | Confidence gate: ${(_engine.confidenceGateThreshold * 100).toStringAsFixed(1)}% | Single YOLOv8s-cls ONNX\n'
               'Predictions are model estimates. Confirm grades with an expert during field validation.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
