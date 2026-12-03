@@ -476,7 +476,7 @@ class _BulkAnalysisViewState extends State<BulkAnalysisView> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text('${(r.confidence * 100).toStringAsFixed(1)}%', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: r.accepted ? const Color(0xFF2E7D32) : const Color(0xFFC62828))),
-                        Text(r.accepted ? 'Accepted' : 'Flagged (<52%)', style: TextStyle(fontSize: 9.5, color: r.accepted ? const Color(0xFF2E7D32) : const Color(0xFFC62828))),
+                        Text(r.accepted ? 'Accepted' : 'Flagged (<${(r.gateThreshold * 100).toStringAsFixed(1)}%)', style: TextStyle(fontSize: 9.5, color: r.accepted ? const Color(0xFF2E7D32) : const Color(0xFFC62828))),
                       ],
                     ),
                   ),
