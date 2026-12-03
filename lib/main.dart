@@ -504,6 +504,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
   String _expertGrade = '';
   final ResearchEvaluation _evaluation = ResearchEvaluation();
   final Set<String> _savedPredictions = {};
+  final List<Map<String, dynamic>> _researchRecords = [];
   int _savedRowCount = 0;
   String? _csvFilePath;
 
@@ -512,7 +513,113 @@ class _CinnamonHomeState extends State<CinnamonHome> {
   @override
   void initState() {
     super.initState();
-    _loadModel();
+    // Restore expert-labelled research history before enabling inference.
+    _restoreResearchHistory().whenComplete(() {
+      if (mounted) _loadModel();
+    });
+  }
+
+
+  Map<String, dynamic> _researchRecordFromResult(
+    Result result,
+    String filename,
+    String expertGrade,
+  ) {
+    return <String, dynamic>{
+      'timestamp_utc': result.timestamp.toUtc().toIso8601String(),
+      'image_filename': filename,
+      'image_fingerprint_sha256': result.imageFingerprint,
+      'model_version': result.modelVersion,
+      'model_sha256': result.modelSha256,
+      'predicted_grade': result.label,
+      'confidence': result.confidence,
+      'confidence_gate_threshold': result.gateThreshold,
+      'probabilities': result.probs,
+      'expert_grade': expertGrade,
+      'is_correct': expertGrade.isEmpty ? null : expertGrade == result.label,
+      'preprocessing_ms': result.preprocessMs,
+      'inference_ms': result.inferenceMs,
+      'postprocessing_ms': result.postprocessingMs,
+      'total_latency_ms': result.totalMs,
+      'runtime_platform': result.runtimePlatform,
+      'inference_provider': result.inferenceProvider,
+    };
+  }
+
+  Result _resultFromResearchRecord(Map<String, dynamic> record) {
+    final probabilityValues = (record['probabilities'] as List<dynamic>)
+        .map((value) => (value as num).toDouble())
+        .toList();
+    return Result(
+      probs: probabilityValues,
+      gateThreshold: (record['confidence_gate_threshold'] as num).toDouble(),
+      modelVersion: record['model_version']?.toString() ?? 'unknown',
+      modelSha256: record['model_sha256']?.toString() ?? '',
+      runtimePlatform: record['runtime_platform']?.toString() ?? 'unknown',
+      inferenceProvider: record['inference_provider']?.toString() ?? 'unknown',
+      preprocessMs: (record['preprocessing_ms'] as num).toInt(),
+      inferenceMs: (record['inference_ms'] as num).toInt(),
+      postprocessingMs: (record['postprocessing_ms'] as num).toInt(),
+      totalMs: (record['total_latency_ms'] as num).toInt(),
+      imageFingerprint: record['image_fingerprint_sha256']?.toString() ?? '',
+      timestamp: DateTime.parse(record['timestamp_utc'].toString()),
+    );
+  }
+
+  Future<void> _restoreResearchHistory() async {
+    if (kIsWeb) return;
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final historyFile = File('${directory.path}/cinnagrade_research_records.json');
+      if (!await historyFile.exists()) return;
+
+      final decoded = jsonDecode(await historyFile.readAsString());
+      if (decoded is! List<dynamic>) {
+        throw const FormatException('Research history must contain a JSON list.');
+      }
+
+      for (final value in decoded) {
+        try {
+          final record = Map<String, dynamic>.from(value as Map);
+          final result = _resultFromResearchRecord(record);
+          final filename = record['image_filename']?.toString() ?? 'image.png';
+          final expertGrade = record['expert_grade']?.toString() ?? '';
+          _researchRecords.add(record);
+          _csvRows.add(result.csvRow(filename, expertGrade: expertGrade));
+          _savedPredictions.add(
+            '${result.timestamp.toIso8601String()}:${result.imageFingerprint}:$expertGrade',
+          );
+          if (kClasses.contains(expertGrade)) {
+            _evaluation.record(result, expertGrade);
+          }
+        } catch (recordError) {
+          // Preserve valid records if one damaged JSON row is encountered.
+          debugPrint('Skipped invalid saved research record: $recordError');
+        }
+      }
+
+      _savedRowCount = _researchRecords.length;
+      if (_researchRecords.isNotEmpty) {
+        final csvFile = File('${directory.path}/cinnamon_edge_predictions.csv');
+        await csvFile.writeAsString('${_csvRows.join('\n')}\n', flush: true);
+        _csvFilePath = csvFile.path;
+      }
+    } catch (error) {
+      debugPrint('Could not restore CinnaGrade research history: $error');
+    }
+  }
+
+  Future<void> _persistResearchHistory() async {
+    if (kIsWeb) return;
+    final directory = await getApplicationDocumentsDirectory();
+    final historyFile = File('${directory.path}/cinnagrade_research_records.json');
+    final csvFile = File('${directory.path}/cinnamon_edge_predictions.csv');
+    await historyFile.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(_researchRecords),
+      flush: true,
+    );
+    await csvFile.writeAsString('${_csvRows.join('\n')}\n', flush: true);
+    _csvFilePath = csvFile.path;
   }
 
   Future<void> _loadModel() async {
@@ -595,7 +702,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
       Future.delayed(const Duration(milliseconds: 650), () {
         if (mounted && _isProcessing) {
           setState(() {
-            _scanStatusText = 'Validating probabilities and applying selected ES correction...';
+            _scanStatusText = 'Validating the four-class probability output...';
             _scanProgress = 0.95;
           });
         }
@@ -647,7 +754,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
     _evaluation.record(r, _expertGrade);
     final filename = _imageName ?? 'image.png';
     _csvRows.add(r.csvRow(filename, expertGrade: _expertGrade));
-
+    _researchRecords.add(_researchRecordFromResult(r, filename, _expertGrade));
     _savedRowCount++;
 
     if (kIsWeb) {
@@ -665,10 +772,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
       return;
     }
 
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/cinnamon_edge_predictions.csv');
-    await file.writeAsString('${_csvRows.join('\n')}\n');
-    _csvFilePath = file.path;
+    await _persistResearchHistory();
 
     if (mounted) {
       setState(() {});
