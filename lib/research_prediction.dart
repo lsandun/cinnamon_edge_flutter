@@ -145,6 +145,58 @@ class ResearchEvaluation {
     }
   }
 
+  Map<String, dynamic> jsonData({
+    String modelVersion = 'unknown',
+    String modelSha256 = '',
+  }) {
+    final reportText = report(
+      modelVersion: modelVersion,
+      modelSha256: modelSha256,
+    );
+    final records = _images.values.map((entry) {
+      final result = entry.$1;
+      final expertGrade = entry.$2;
+      return <String, dynamic>{
+        'timestamp_utc': result.timestamp.toUtc().toIso8601String(),
+        'image_fingerprint_sha256': result.imageFingerprint,
+        'expert_grade': expertGrade,
+        'predicted_grade': result.label,
+        'is_correct': result.label == expertGrade,
+        'confidence': result.confidence,
+        'probabilities': Map<String, double>.fromIterables(
+          kClasses,
+          result.probs,
+        ),
+        'accepted_by_confidence_gate': result.accepted,
+        'preprocessing_ms': result.preprocessMs,
+        'inference_ms': result.inferenceMs,
+        'postprocessing_ms': result.postprocessingMs,
+        'total_latency_ms': result.totalMs,
+        'runtime_platform': result.runtimePlatform,
+        'inference_provider': result.inferenceProvider,
+      };
+    }).toList();
+
+    return <String, dynamic>{
+      'report_title': 'CinnaGrade AI – Expert-labelled Field Evaluation',
+      'generated_utc': DateTime.now().toUtc().toIso8601String(),
+      'model_version': modelVersion,
+      'model_sha256': modelSha256,
+      'class_order': kClasses,
+      'evaluation_type': 'descriptive_expert_labelled_field_evaluation',
+      'record_count': records.length,
+      'full_text_report': reportText,
+      'records': records,
+      'limitations': <String>[
+        'This field report is descriptive and is not a replacement for the held-out Test evaluation.',
+        'Only images with an expert-entered grade are included.',
+        'Duplicate image fingerprints are counted once; the latest saved label/result is used.',
+        'Confidence is not the same as accuracy.',
+        'The 100% majority-vote routing coverage applies only to images actually sent to the majority-vote teacher in the research pipeline; this single-model Flutter app does not run majority voting.',
+      ],
+    };
+  }
+
   String report({
     String modelVersion = 'unknown',
     String modelSha256 = '',
