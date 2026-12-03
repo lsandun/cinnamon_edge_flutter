@@ -907,7 +907,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
 
     final csvContent = '${_csvRows.join('\n')}\n';
     final reportText = _buildFullResearchReport();
-    final reportJson = JsonEncoder.withIndent('  ').convert(
+    final reportJson = const JsonEncoder.withIndent('  ').convert(
       _evaluation.jsonData(
         modelVersion: _engine.modelVersion,
         modelSha256: _engine.modelSha256,
