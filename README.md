@@ -1,5 +1,12 @@
 # CinnaGrade AI — research prototype
 
+## App interface preview
+
+![CinnaGrade AI Flutter interface preview](docs/images/cinnagrade-ui-preview.svg)
+
+> **Preview note:** This is a source-derived UI illustration based on the current Flutter widgets and ONNX inference flow. The displayed grade and percentages are placeholders, not captured model results or measured accuracy. The app's actual Android release build/device validation is still documented as pending in [MODEL_DEPLOYMENT.md](MODEL_DEPLOYMENT.md).
+
+
 The current repository includes the clean-dataset ONNX model and SHA-bound deployment manifest. Extra Special log-bias 0.6 defaults ON for this model; original and corrected probabilities, paired evaluation, and research CSV exports are implemented. See [model deployment and validation](MODEL_DEPLOYMENT.md) for current behavior, checks, and limitations.
 
 ## Android release builds with Flutter 3.47.7
