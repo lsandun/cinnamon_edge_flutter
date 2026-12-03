@@ -513,10 +513,8 @@ class _CinnamonHomeState extends State<CinnamonHome> {
   @override
   void initState() {
     super.initState();
-    // Restore expert-labelled research history before enabling inference.
-    _restoreResearchHistory().whenComplete(() {
-      if (mounted) _loadModel();
-    });
+    // Load the model first so restored research history is isolated by model SHA.
+    _loadModel();
   }
 
 
@@ -570,7 +568,9 @@ class _CinnamonHomeState extends State<CinnamonHome> {
     if (kIsWeb) return;
     try {
       final directory = await getApplicationDocumentsDirectory();
-      final historyFile = File('${directory.path}/cinnagrade_research_records.json');
+      final historyFile = File(
+        '${directory.path}/cinnagrade_research_records_${_engine.modelSha256}.json',
+      );
       if (!await historyFile.exists()) return;
 
       final decoded = jsonDecode(await historyFile.readAsString());
@@ -612,7 +612,9 @@ class _CinnamonHomeState extends State<CinnamonHome> {
   Future<void> _persistResearchHistory() async {
     if (kIsWeb) return;
     final directory = await getApplicationDocumentsDirectory();
-    final historyFile = File('${directory.path}/cinnagrade_research_records.json');
+    final historyFile = File(
+      '${directory.path}/cinnagrade_research_records_${_engine.modelSha256}.json',
+    );
     final csvFile = File('${directory.path}/cinnamon_edge_predictions.csv');
     await historyFile.writeAsString(
       const JsonEncoder.withIndent('  ').convert(_researchRecords),
@@ -636,6 +638,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
         );
       }
       await _engine.load();
+      await _restoreResearchHistory();
       if (mounted) {
         setState(() {
           _isModelLoaded = true;
