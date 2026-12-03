@@ -264,6 +264,12 @@ class ResearchEvaluation {
       final f1 = precision + recall == 0.0
           ? 0.0
           : 2.0 * precision * recall / (precision + recall);
+      final falsePositive = predicted - truePositive;
+      final falseNegative = support - truePositive;
+      final trueNegative = total - truePositive - falsePositive - falseNegative;
+      final specificity = trueNegative + falsePositive == 0
+          ? 0.0
+          : trueNegative / (trueNegative + falsePositive);
 
       macroPrecision += precision / kClasses.length;
       macroRecall += recall / kClasses.length;
@@ -278,13 +284,27 @@ class ResearchEvaluation {
         '${kClasses[index]}: support=$support, predicted=$predicted, '
         'precision=${precision.toStringAsFixed(4)}, '
         'recall=${recall.toStringAsFixed(4)}, '
-        'f1=${f1.toStringAsFixed(4)}',
+        'f1=${f1.toStringAsFixed(4)}, '
+        'specificity=${specificity.toStringAsFixed(4)}, '
+        'TP=$truePositive, FP=$falsePositive, FN=$falseNegative, TN=$trueNegative',
       );
     }
 
     final accuracy = correct / total;
     final balancedAccuracy =
         presentClassCount == 0 ? 0.0 : presentClassRecallSum / presentClassCount;
+    // Wilson score interval is stable for small field samples and boundary rates.
+    const z = 1.96;
+    final zSquared = z * z;
+    final wilsonDenominator = 1.0 + zSquared / total;
+    final wilsonCenter = (accuracy + zSquared / (2.0 * total)) /
+        wilsonDenominator;
+    final wilsonHalfWidth = z *
+        math.sqrt((accuracy * (1.0 - accuracy) / total) +
+            (zSquared / (4.0 * total * total))) /
+        wilsonDenominator;
+    final accuracyCiLow = math.max(0.0, wilsonCenter - wilsonHalfWidth);
+    final accuracyCiHigh = math.min(1.0, wilsonCenter + wilsonHalfWidth);
     final coverage = acceptedCount / total;
     final acceptedAccuracy =
         acceptedCount == 0 ? 0.0 : acceptedCorrect / acceptedCount;
@@ -329,6 +349,7 @@ class ResearchEvaluation {
       'OVERALL PERFORMANCE',
       'Correct predictions: $correct / $total',
       'Accuracy: ${(accuracy * 100).toStringAsFixed(2)}%',
+      'Accuracy 95% Wilson confidence interval: [${(accuracyCiLow * 100).toStringAsFixed(2)}%, ${(accuracyCiHigh * 100).toStringAsFixed(2)}%]',
       'Balanced accuracy: ${(balancedAccuracy * 100).toStringAsFixed(2)}%',
       'Macro precision: ${macroPrecision.toStringAsFixed(4)}',
       'Macro recall: ${macroRecall.toStringAsFixed(4)}',
