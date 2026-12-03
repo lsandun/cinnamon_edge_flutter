@@ -98,7 +98,7 @@ class EdgeEngine {
         )) {
       throw StateError(
         'ONNX class order differs from Flutter kClasses. '
-        'Expected: \${kClasses.join(", ")}; received: \${manifestClasses.join(", ")}',
+        'Expected: ${kClasses.join(", ")}; received: ${manifestClasses.join(", ")}',
       );
     }
 
@@ -192,7 +192,7 @@ class EdgeEngine {
       throw StateError(
         'ONNX tensor names do not match deployment_manifest.json. '
         'Expected input=$inputName, output=$outputName; '
-        'received inputs=\${session.inputNames}, outputs=\${session.outputNames}.',
+        'received inputs=${session.inputNames}, outputs=${session.outputNames}.',
       );
     }
     _session = session;
