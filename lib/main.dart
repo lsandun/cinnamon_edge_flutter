@@ -1,4 +1,4 @@
-import 'dart:convert' show utf8, jsonDecode;
+import 'dart:convert' show utf8, jsonDecode, jsonEncode;
 import 'dart:io' show File, Directory;
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
@@ -36,6 +36,7 @@ class EdgeEngine {
   double inputDivisor = 255.0;
   String resizeInterpolation = 'cubic';
   bool outputsProbabilities = true;
+  double confidenceGateThreshold = 0.52;
 
   OnnxRuntime? _runtimeInstance;
   OnnxRuntime get _runtime => _runtimeInstance ??= OnnxRuntime();
@@ -132,6 +133,15 @@ class EdgeEngine {
     }
 
     modelVersion = manifest['model_version']?.toString() ?? 'unidentified';
+    final gateValue = manifest['confidence_gate_threshold'];
+    if (gateValue is num &&
+        gateValue.isFinite &&
+        gateValue >= 0.0 &&
+        gateValue <= 1.0) {
+      confidenceGateThreshold = gateValue.toDouble();
+    } else {
+      confidenceGateThreshold = 0.52;
+    }
     final outputType = manifest['output_type']?.toString();
     outputsProbabilities = outputType == 'probabilities';
     if (!outputsProbabilities && outputType != 'logits') {
@@ -408,6 +418,7 @@ class EdgeEngine {
       totalTimer.stop();
       return Result(
         probs: probabilities,
+        gateThreshold: confidenceGateThreshold,
         modelVersion: modelVersion,
         modelSha256: modelSha256,
         runtimePlatform: kIsWeb ? 'web' : defaultTargetPlatform.name,
@@ -759,6 +770,172 @@ class _CinnamonHomeState extends State<CinnamonHome> {
         );
       }
     }
+  }
+
+
+  String _buildFullResearchReport() => _evaluation.report(
+        modelVersion: _engine.modelVersion,
+        modelSha256: _engine.modelSha256,
+      );
+
+  Future<void> _exportResearchPack() async {
+    if (!_evaluation.hasData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add expert-confirmed grades before exporting a field report.'),
+        ),
+      );
+      return;
+    }
+
+    final timestamp = DateTime.now()
+        .toUtc()
+        .toIso8601String()
+        .replaceAll(':', '-')
+        .split('.')
+        .first;
+    final csvName = 'cinnagrade_field_predictions_$timestamp.csv';
+    final txtName = 'cinnagrade_thesis_field_report_$timestamp.txt';
+    final jsonName = 'cinnagrade_field_report_$timestamp.json';
+
+    final csvContent = '${_csvRows.join('\n')}\n';
+    final reportText = _buildFullResearchReport();
+    final reportJson = const JsonEncoder.withIndent('  ').convert(
+      _evaluation.jsonData(
+        modelVersion: _engine.modelVersion,
+        modelSha256: _engine.modelSha256,
+      ),
+    );
+
+    try {
+      if (kIsWeb) {
+        final files = <XFile>[
+          XFile.fromData(
+            Uint8List.fromList(utf8.encode(csvContent)),
+            mimeType: 'text/csv',
+            name: csvName,
+          ),
+          XFile.fromData(
+            Uint8List.fromList(utf8.encode(reportText)),
+            mimeType: 'text/plain',
+            name: txtName,
+          ),
+          XFile.fromData(
+            Uint8List.fromList(utf8.encode(reportJson)),
+            mimeType: 'application/json',
+            name: jsonName,
+          ),
+        ];
+        await Share.shareXFiles(
+          files,
+          text: 'CinnaGrade AI research field-evaluation report pack',
+          fileNameOverrides: [csvName, txtName, jsonName],
+        );
+      } else {
+        final appDirectory = await getApplicationDocumentsDirectory();
+        final reportDirectory =
+            Directory('${appDirectory.path}/cinnagrade_research_reports');
+        await reportDirectory.create(recursive: true);
+
+        final csvFile = File('${reportDirectory.path}/$csvName');
+        final txtFile = File('${reportDirectory.path}/$txtName');
+        final jsonFile = File('${reportDirectory.path}/$jsonName');
+        await Future.wait([
+          csvFile.writeAsString(csvContent, flush: true),
+          txtFile.writeAsString(reportText, flush: true),
+          jsonFile.writeAsString(reportJson, flush: true),
+        ]);
+
+        // The Android share sheet lets the user save or send all three files.
+        await Share.shareXFiles(
+          [XFile(csvFile.path), XFile(txtFile.path), XFile(jsonFile.path)],
+          text: 'CinnaGrade AI research field-evaluation report pack',
+        );
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Research reports saved in: ${reportDirectory.path}'),
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not export the research report pack: $error'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  void _showFullResearchReport() {
+    final reportText = _buildFullResearchReport();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.82,
+        minChildSize: 0.45,
+        maxChildSize: 0.96,
+        builder: (context, controller) => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Full Research Field Report',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: controller,
+                  child: SelectableText(
+                    reportText,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    _exportResearchPack();
+                  },
+                  icon: const Icon(Icons.file_download),
+                  label: const Text('Export CSV + TXT + JSON'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _shareCsv() async {
@@ -1734,11 +1911,22 @@ class _CinnamonHomeState extends State<CinnamonHome> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              _evaluation.report(),
+                              'Unique expert-confirmed images: ${_evaluation.imageCount}',
                               style: const TextStyle(
-                                fontSize: 16,
+                                fontSize: 13,
                                 fontWeight: FontWeight.bold,
                                 color: Color(0xFF1B4D3E),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _evaluation.hasData
+                                  ? 'Accuracy, class precision/recall/F1, specificity, confidence-gate coverage, Wilson 95% interval and confusion matrix are available in the full report.'
+                                  : _evaluation.report(),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade700,
+                                height: 1.35,
                               ),
                             ),
                           ],
@@ -1748,6 +1936,29 @@ class _CinnamonHomeState extends State<CinnamonHome> {
                   ),
                   const SizedBox(height: 12),
                   if (_savedRowCount > 0 || _csvRows.length > 1) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _evaluation.hasData ? _showFullResearchReport : null,
+                            icon: const Icon(Icons.article_outlined, size: 18),
+                            label: const Text('View Full Report'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _evaluation.hasData ? _exportResearchPack : null,
+                            icon: const Icon(Icons.folder_zip_outlined, size: 18),
+                            label: const Text('Export Thesis Pack'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF1B4D3E),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
