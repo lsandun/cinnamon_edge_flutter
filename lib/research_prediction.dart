@@ -8,7 +8,7 @@ const List<String> kClasses = [
   'medium_quality',
 ];
 
-const double kGateThreshold = 0.52;
+const double kGateThreshold = 0.52; // Fallback for legacy manifests only.
 
 void validateProbabilities(List<double> probabilities) {
   if (probabilities.length != kClasses.length ||
@@ -58,6 +58,7 @@ int topClass(List<double> probabilities) {
 
 class Result {
   final List<double> probs;
+  final double gateThreshold;
   final String modelVersion;
   final String modelSha256;
   final String runtimePlatform;
@@ -71,6 +72,7 @@ class Result {
 
   Result({
     required List<double> probs,
+    required this.gateThreshold,
     required this.modelVersion,
     required this.modelSha256,
     required this.runtimePlatform,
@@ -84,15 +86,18 @@ class Result {
   })  : probs = List.unmodifiable(probs),
         timestamp = timestamp ?? DateTime.now().toUtc() {
     validateProbabilities(this.probs);
+    if (!gateThreshold.isFinite || gateThreshold < 0 || gateThreshold > 1) {
+      throw ArgumentError('Confidence gate must be between 0 and 1.');
+    }
   }
 
   String get label => kClasses[topClass(probs)];
   double get confidence => probs[topClass(probs)];
-  bool get accepted => confidence >= kGateThreshold;
+  bool get accepted => confidence >= gateThreshold;
 
   static const csvHeader =
       'timestamp_utc,image_filename,image_fingerprint,model_version,model_sha256,'
-      'predicted_grade,confidence,prob_extra_special,prob_high_quality,'
+      'predicted_grade,confidence,confidence_gate_threshold,prob_extra_special,prob_high_quality,'
       'prob_low_quality,prob_medium_quality,expert_grade,is_correct,'
       'preprocessing_ms,inference_ms,postprocessing_ms,total_latency_ms,'
       'runtime_platform,inference_provider,model_load_status';
@@ -111,6 +116,7 @@ class Result {
       modelSha256,
       label,
       confidence,
+      gateThreshold,
       ...probs,
       expertGrade,
       expertGrade.isEmpty ? '' : (expertGrade == label ? 1 : 0),
@@ -123,7 +129,7 @@ class Result {
       'loaded',
     ];
     return values
-        .map((value) => '"\${value.toString().replaceAll('"', '""')}"')
+        .map((value) => '"${value.toString().replaceAll('"', '""')}"')
         .join(',');
   }
 }
@@ -163,6 +169,7 @@ class ResearchEvaluation {
         'predicted_grade': result.label,
         'is_correct': result.label == expertGrade,
         'confidence': result.confidence,
+        'confidence_gate_threshold': result.gateThreshold,
         'probabilities': Map<String, double>.fromIterables(
           kClasses,
           result.probs,
@@ -228,6 +235,7 @@ class ResearchEvaluation {
     }
 
     final total = _images.length;
+    final gateThreshold = _images.values.first.$1.gateThreshold;
     var correct = 0;
     var macroPrecision = 0.0;
     var macroRecall = 0.0;
@@ -267,10 +275,10 @@ class ResearchEvaluation {
       }
 
       classLines.add(
-        '\${kClasses[index]}: support=$support, predicted=$predicted, '
-        'precision=\${precision.toStringAsFixed(4)}, '
-        'recall=\${recall.toStringAsFixed(4)}, '
-        'f1=\${f1.toStringAsFixed(4)}',
+        '${kClasses[index]}: support=$support, predicted=$predicted, '
+        'precision=${precision.toStringAsFixed(4)}, '
+        'recall=${recall.toStringAsFixed(4)}, '
+        'f1=${f1.toStringAsFixed(4)}',
       );
     }
 
@@ -305,13 +313,13 @@ class ResearchEvaluation {
 
     final lines = <String>[
       'CINNAGRADE AI – EXPERT-LABELLED FIELD EVALUATION',
-      'Generated (UTC): \${DateTime.now().toUtc().toIso8601String()}',
+      'Generated (UTC): ${DateTime.now().toUtc().toIso8601String()}',
       '',
       'MODEL INFORMATION',
       'Model version: $modelVersion',
-      'Model SHA-256: \${modelSha256.isEmpty ? "not available" : modelSha256}',
-      'Class order: \${kClasses.join(", ")}',
-      'Confidence gate: \${(kGateThreshold * 100).toStringAsFixed(1)}%',
+      'Model SHA-256: ${modelSha256.isEmpty ? "not available" : modelSha256}',
+      'Class order: ${kClasses.join(", ")}',
+      'Confidence gate: ${(gateThreshold * 100).toStringAsFixed(1)}%',
       '',
       'EVALUATION SCOPE',
       'Unique expert-labelled images: $total',
@@ -320,31 +328,31 @@ class ResearchEvaluation {
       '',
       'OVERALL PERFORMANCE',
       'Correct predictions: $correct / $total',
-      'Accuracy: \${(accuracy * 100).toStringAsFixed(2)}%',
-      'Balanced accuracy: \${(balancedAccuracy * 100).toStringAsFixed(2)}%',
-      'Macro precision: \${macroPrecision.toStringAsFixed(4)}',
-      'Macro recall: \${macroRecall.toStringAsFixed(4)}',
-      'Macro F1-score: \${macroF1.toStringAsFixed(4)}',
-      'Weighted F1-score: \${weightedF1.toStringAsFixed(4)}',
-      'Multiclass Matthews correlation coefficient: \${mcc.toStringAsFixed(4)}',
-      'Cohen kappa: \${kappa.toStringAsFixed(4)}',
+      'Accuracy: ${(accuracy * 100).toStringAsFixed(2)}%',
+      'Balanced accuracy: ${(balancedAccuracy * 100).toStringAsFixed(2)}%',
+      'Macro precision: ${macroPrecision.toStringAsFixed(4)}',
+      'Macro recall: ${macroRecall.toStringAsFixed(4)}',
+      'Macro F1-score: ${macroF1.toStringAsFixed(4)}',
+      'Weighted F1-score: ${weightedF1.toStringAsFixed(4)}',
+      'Multiclass Matthews correlation coefficient: ${mcc.toStringAsFixed(4)}',
+      'Cohen kappa: ${kappa.toStringAsFixed(4)}',
       '',
       'CONFIDENCE-GATE COVERAGE',
-      'Accepted: $acceptedCount / $total (\${(coverage * 100).toStringAsFixed(2)}%)',
-      'Accepted-subset accuracy: \${(acceptedAccuracy * 100).toStringAsFixed(2)}%',
+      'Accepted: $acceptedCount / $total (${(coverage * 100).toStringAsFixed(2)}%)',
+      'Accepted-subset accuracy: ${(acceptedAccuracy * 100).toStringAsFixed(2)}%',
       'Flagged for review: $rejectedCount / $total',
-      'Flagged-subset accuracy: \${(rejectedAccuracy * 100).toStringAsFixed(2)}%',
+      'Flagged-subset accuracy: ${(rejectedAccuracy * 100).toStringAsFixed(2)}%',
       '',
       'PER-CLASS PERFORMANCE',
       ...classLines,
       '',
       'CONFUSION MATRIX',
       'Rows = expert grade (actual); columns = model prediction.',
-      'Class order: \${kClasses.join(", ")}',
-      'Actual\\\\Predicted,\${kClasses.join(",")}',
+      'Class order: ${kClasses.join(", ")}',
+      'Actual\\\\Predicted,${kClasses.join(",")}',
       ...List<String>.generate(
         kClasses.length,
-        (index) => '\${kClasses[index]},\${matrix[index].join(",")}',
+        (index) => '${kClasses[index]},${matrix[index].join(",")}',
       ),
       '',
       'INTERPRETATION AND LIMITATIONS',
