@@ -26,12 +26,16 @@ const String kInputName = 'images';
 const String kModelAssetPath = 'assets/models/frozen_yolov8s_fp32_384.onnx';
 
 class EdgeEngine {
-  bool biasEnabled = false;
-  double selectedBias = extraSpecialBias;
   String modelVersion = 'unidentified';
   String modelSha256 = '';
+  String inputName = 'images';
+  String outputName = 'probabilities';
+  int modelInputWidth = 384;
+  int modelInputHeight = 384;
+  int paddingValue = 128;
+  double inputDivisor = 255.0;
+  String resizeInterpolation = 'cubic';
   bool outputsProbabilities = true;
-  bool verifiedCleanModel = false;
 
   OnnxRuntime? _runtimeInstance;
   OnnxRuntime get _runtime => _runtimeInstance ??= OnnxRuntime();
@@ -68,75 +72,263 @@ class EdgeEngine {
       );
     }
     final bytes = await rootBundle.load(kModelAssetPath);
-    modelSha256 = sha256.convert(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes)).toString();
-    // Bind calibration to the exact model, so replacing an asset cannot silently
-    // carry a validation-selected correction over to a different experiment.
-    final manifest = jsonDecode(await rootBundle.loadString('assets/models/deployment_manifest.json')) as Map<String, dynamic>;
-    if (manifest['model_sha256'] != modelSha256 ||
-        manifest['input_name'] != kInputName ||
-        manifest['class_order'].toString() != kClasses.toString()) {
-      throw StateError('Deployment manifest does not match the bundled model. Verify its identity and class order.');
+    modelSha256 = sha256
+        .convert(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes))
+        .toString();
+
+    // The deployment manifest is the contract between the trained ONNX model
+    // and Flutter. Never guess class order, tensor names, or preprocessing.
+    final manifest = jsonDecode(
+      await rootBundle.loadString('assets/models/deployment_manifest.json'),
+    ) as Map<String, dynamic>;
+
+    if (manifest['model_sha256'] != modelSha256) {
+      throw StateError(
+        'Deployment manifest SHA-256 does not match the bundled ONNX model.',
+      );
     }
-    final bias = manifest['extra_special_bias'];
-    if (bias is! num || !bias.isFinite || bias.abs() > 20) {
-      throw StateError('Invalid deployment ES bias.');
+
+    final manifestClasses = (manifest['class_order'] as List<dynamic>)
+        .map((value) => value.toString())
+        .toList();
+    if (manifestClasses.length != kClasses.length ||
+        manifestClasses.asMap().entries.any(
+          (entry) => entry.value != kClasses[entry.key],
+        )) {
+      throw StateError(
+        'ONNX class order differs from Flutter kClasses. '
+        'Expected: \${kClasses.join(", ")}; received: \${manifestClasses.join(", ")}',
+      );
     }
-    selectedBias = bias.toDouble();
-    modelVersion = manifest['model_version'] as String;
-    outputsProbabilities = manifest['output_type'] == 'probabilities';
-    if (!outputsProbabilities && manifest['output_type'] != 'logits') {
-      throw StateError('Deployment output type must be logits or probabilities.');
+
+    inputName = manifest['input_name']?.toString() ?? '';
+    outputName = manifest['output_name']?.toString() ?? '';
+    if (inputName.isEmpty || outputName.isEmpty) {
+      throw StateError('Manifest must declare input_name and output_name.');
     }
-    verifiedCleanModel = manifest['dataset'] == 'clean_ceylon_cinnamon';
-    biasEnabled = verifiedCleanModel && manifest['bias_default_enabled'] == true;
+
+    final inputShape = (manifest['input_shape'] as List<dynamic>)
+        .map((value) => value is num ? value.toInt() : -1)
+        .toList();
+    if (inputShape.length != 4 ||
+        inputShape[0] != 1 ||
+        inputShape[1] != 3 ||
+        inputShape[2] <= 0 ||
+        inputShape[3] <= 0) {
+      throw StateError(
+        'Expected a fixed [1, 3, height, width] model input shape.',
+      );
+    }
+    modelInputHeight = inputShape[2];
+    modelInputWidth = inputShape[3];
+
+    final outputShape = (manifest['output_shape'] as List<dynamic>)
+        .map((value) => value is num ? value.toInt() : -1)
+        .toList();
+    if (outputShape.length != 2 ||
+        outputShape[0] != 1 ||
+        outputShape[1] != kClasses.length) {
+      throw StateError('Expected ONNX output shape [1, 4].');
+    }
+
+    modelVersion = manifest['model_version']?.toString() ?? 'unidentified';
+    final outputType = manifest['output_type']?.toString();
+    outputsProbabilities = outputType == 'probabilities';
+    if (!outputsProbabilities && outputType != 'logits') {
+      throw StateError('Manifest output_type must be probabilities or logits.');
+    }
+
+    // Older bundled models did not declare preprocessing explicitly.
+    // Their previous cubic path remains supported until the new student model
+    // and its matching manifest are installed together.
+    final preprocessing = manifest['preprocessing'];
+    if (preprocessing is Map) {
+      if (preprocessing['color_space'] != 'RGB' ||
+          preprocessing['layout'] != 'NCHW' ||
+          preprocessing['normalization'] != 'divide_by_255' ||
+          preprocessing['resize'] != 'letterbox') {
+        throw StateError('Unsupported preprocessing contract in deployment manifest.');
+      }
+      final interpolation = preprocessing['interpolation']?.toString();
+      if (interpolation != 'lanczos3' && interpolation != 'cubic') {
+        throw StateError('Unsupported resize interpolation: $interpolation');
+      }
+      resizeInterpolation = interpolation!;
+      final pad = preprocessing['padding_value'];
+      if (pad is! num || pad < 0 || pad > 255) {
+        throw StateError('Invalid letterbox padding value.');
+      }
+      paddingValue = pad.toInt();
+      inputDivisor = 255.0;
+    } else {
+      resizeInterpolation = 'cubic';
+      paddingValue = 128;
+      inputDivisor = 255.0;
+    }
+
     final options = OrtSessionOptions(
       providers: [kIsWeb ? OrtProvider.WEB_ASSEMBLY : OrtProvider.CPU],
     );
-    // Flutter Web serves declared assets under an additional assets/ prefix;
-    // the plugin forwards web URLs directly rather than resolving asset keys.
+    // Flutter Web serves declared assets under an additional assets/ prefix.
     final session = kIsWeb
         ? await _runtime.createSession('assets/$kModelAssetPath', options: options)
         : await _runtime.createSessionFromAsset(kModelAssetPath, options: options);
-    if (session.inputNames.toString() != '[images]' || session.outputNames.toString() != '[output0]') {
+
+    if (session.inputNames.length != 1 ||
+        session.inputNames.single != inputName ||
+        session.outputNames.length != 1 ||
+        session.outputNames.single != outputName) {
       await session.close();
-      throw StateError('Unexpected model input/output names.');
+      throw StateError(
+        'ONNX tensor names do not match deployment_manifest.json. '
+        'Expected input=$inputName, output=$outputName; '
+        'received inputs=\${session.inputNames}, outputs=\${session.outputNames}.',
+      );
     }
     _session = session;
   }
 
+  double _sinc(double value) {
+    if (value.abs() < 1e-8) return 1.0;
+    final x = math.pi * value;
+    return math.sin(x) / x;
+  }
+
+  List<List<(int, double)>> _resampleContributions(
+    int sourceLength,
+    int destinationLength,
+  ) {
+    final scale = sourceLength / destinationLength;
+    final filterScale = math.max(1.0, scale);
+    final support = 3.0 * filterScale;
+    final contributions = <List<(int, double)>>[];
+
+    for (var destination = 0; destination < destinationLength; destination++) {
+      final center = (destination + 0.5) * scale;
+      final left = math.max(0, (center - support).floor());
+      final right = math.min(sourceLength, (center + support).ceil());
+      final items = <(int, double)>[];
+      var weightSum = 0.0;
+
+      for (var source = left; source < right; source++) {
+        final distance = (source + 0.5 - center) / filterScale;
+        final weight = _sinc(distance) * _sinc(distance / 3.0);
+        if (weight != 0.0) {
+          items.add((source, weight));
+          weightSum += weight;
+        }
+      }
+
+      if (weightSum.abs() < 1e-12) {
+        items
+          ..clear()
+          ..add((center.floor().clamp(0, sourceLength - 1), 1.0));
+      } else {
+        for (var index = 0; index < items.length; index++) {
+          final item = items[index];
+          items[index] = (item.$1, item.$2 / weightSum);
+        }
+      }
+      contributions.add(items);
+    }
+    return contributions;
+  }
+
+  /// Separable Lanczos-3 resize used by the Colab/PIL student-model pipeline.
+  img.Image _resizeLanczos3(img.Image source, int width, int height) {
+    if (source.width == width && source.height == height) return source;
+
+    final horizontalWeights = _resampleContributions(source.width, width);
+    final verticalWeights = _resampleContributions(source.height, height);
+    final horizontal = Float32List(width * source.height * 3);
+
+    for (var y = 0; y < source.height; y++) {
+      for (var x = 0; x < width; x++) {
+        var red = 0.0;
+        var green = 0.0;
+        var blue = 0.0;
+        for (final contribution in horizontalWeights[x]) {
+          final pixel = source.getPixel(contribution.$1, y);
+          red += pixel.r.toDouble() * contribution.$2;
+          green += pixel.g.toDouble() * contribution.$2;
+          blue += pixel.b.toDouble() * contribution.$2;
+        }
+        final offset = (y * width + x) * 3;
+        horizontal[offset] = red;
+        horizontal[offset + 1] = green;
+        horizontal[offset + 2] = blue;
+      }
+    }
+
+    final resized = img.Image(width: width, height: height);
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        var red = 0.0;
+        var green = 0.0;
+        var blue = 0.0;
+        for (final contribution in verticalWeights[y]) {
+          final offset = (contribution.$1 * width + x) * 3;
+          red += horizontal[offset] * contribution.$2;
+          green += horizontal[offset + 1] * contribution.$2;
+          blue += horizontal[offset + 2] * contribution.$2;
+        }
+        resized.setPixel(
+          x,
+          y,
+          img.ColorRgb8(
+            red.round().clamp(0, 255),
+            green.round().clamp(0, 255),
+            blue.round().clamp(0, 255),
+          ),
+        );
+      }
+    }
+    return resized;
+  }
+
   Float32List _tensor(img.Image source) {
-    // Match training geometry and channel scale: stretching bark or changing
-    // padding/normalization would shift the classifier's input distribution.
+    // Preserve EXIF orientation and use the exact model-declared geometry.
     final oriented = img.bakeOrientation(source);
-    final ratio = math.min(384 / oriented.width, 384 / oriented.height);
-    final w = math.max(1, (oriented.width * ratio).round());
-    final h = math.max(1, (oriented.height * ratio).round());
-    final resized = img.copyResize(
-      oriented,
-      width: w,
-      height: h,
-      interpolation: img.Interpolation.cubic,
+    final ratio = math.min(
+      modelInputWidth / oriented.width,
+      modelInputHeight / oriented.height,
     );
-    final canvas = img.Image(width: 384, height: 384);
-    img.fill(canvas, color: img.ColorRgb8(128, 128, 128));
+    final resizedWidth = math.max(1, (oriented.width * ratio).round());
+    final resizedHeight = math.max(1, (oriented.height * ratio).round());
+
+    final resized = resizeInterpolation == 'lanczos3'
+        ? _resizeLanczos3(oriented, resizedWidth, resizedHeight)
+        : img.copyResize(
+            oriented,
+            width: resizedWidth,
+            height: resizedHeight,
+            interpolation: img.Interpolation.cubic,
+          );
+
+    final canvas = img.Image(width: modelInputWidth, height: modelInputHeight);
+    img.fill(
+      canvas,
+      color: img.ColorRgb8(paddingValue, paddingValue, paddingValue),
+    );
     img.compositeImage(
       canvas,
       resized,
-      dstX: (384 - w) ~/ 2,
-      dstY: (384 - h) ~/ 2,
+      dstX: (modelInputWidth - resizedWidth) ~/ 2,
+      dstY: (modelInputHeight - resizedHeight) ~/ 2,
     );
 
-    final out = Float32List(3 * 384 * 384);
-    for (var y = 0; y < 384; y++) {
-      for (var x = 0; x < 384; x++) {
-        final p = canvas.getPixel(x, y);
-        final idx = y * 384 + x;
-        out[idx] = p.r / 255.0;
-        out[384 * 384 + idx] = p.g / 255.0;
-        out[2 * 384 * 384 + idx] = p.b / 255.0;
+    final planeSize = modelInputWidth * modelInputHeight;
+    final output = Float32List(3 * planeSize);
+    for (var y = 0; y < modelInputHeight; y++) {
+      for (var x = 0; x < modelInputWidth; x++) {
+        final pixel = canvas.getPixel(x, y);
+        final index = y * modelInputWidth + x;
+        output[index] = pixel.r / inputDivisor;
+        output[planeSize + index] = pixel.g / inputDivisor;
+        output[2 * planeSize + index] = pixel.b / inputDivisor;
       }
     }
-    return out;
+    return output;
   }
 
   Future<Result> predict(
@@ -152,7 +344,6 @@ class EdgeEngine {
       );
     }
 
-    final useBias = biasEnabled;
     final totalTimer = Stopwatch()..start();
     final prepTimer = Stopwatch()..start();
 
@@ -176,7 +367,10 @@ class EdgeEngine {
     final nchw = _tensor(decoded);
     final prepMs = prepTimer.elapsedMilliseconds;
 
-    final ortInput = await OrtValue.fromList(nchw.toList(), [1, 3, 384, 384]);
+    final ortInput = await OrtValue.fromList(
+      nchw.toList(),
+      [1, 3, modelInputHeight, modelInputWidth],
+    );
     final inferTimer = Stopwatch()..start();
 
     Map<String, OrtValue>? output;
@@ -185,9 +379,14 @@ class EdgeEngine {
       if (output.values.isEmpty) {
         throw StateError('ONNX model returned empty output tensor.');
       }
-      final tensor = output['output0'];
-      if (tensor == null || tensor.shape.toString() != '[1, 4]') {
-        throw StateError('Expected model output0 shape [1, 4].');
+      final tensor = output[outputName];
+      if (tensor == null ||
+          tensor.shape.length != 2 ||
+          tensor.shape[0] != 1 ||
+          tensor.shape[1] != kClasses.length) {
+        throw StateError(
+          'Expected model output $outputName with shape [1, 4].',
+        );
       }
       final raw = await tensor.asList();
       inferTimer.stop();
@@ -201,15 +400,14 @@ class EdgeEngine {
 
       // The checked deployment graph ends in Softmax. Preserve its original
       // probabilities; the old experiment's temperature must not be reused.
-      final original = modelProbabilities(values, outputsProbabilities: outputsProbabilities);
-      final corrected = applyExtraSpecialBias(original, bias: selectedBias);
+      final probabilities = modelProbabilities(
+        values,
+        outputsProbabilities: outputsProbabilities,
+      );
       postTimer.stop();
       totalTimer.stop();
       return Result(
-        rawProbs: original,
-        correctedProbs: corrected,
-        biasEnabled: useBias,
-        bias: selectedBias,
+        probs: probabilities,
         modelVersion: modelVersion,
         modelSha256: modelSha256,
         runtimePlatform: kIsWeb ? 'web' : defaultTargetPlatform.name,
@@ -429,7 +627,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
     if (_result == null || (_imagePath == null && _imageBytes == null)) return;
     final r = _result!;
     // Repeated taps must not masquerade as independent research samples.
-    final saveKey = '${r.timestamp.toIso8601String()}:${r.imageFingerprint}:${r.biasEnabled}:$_expertGrade';
+    final saveKey = '${r.timestamp.toIso8601String()}:${r.imageFingerprint}:$_expertGrade';
     if (!_savedPredictions.add(saveKey)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This prediction and expert label are already saved.')));
@@ -938,17 +1136,6 @@ class _CinnamonHomeState extends State<CinnamonHome> {
           ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         children: [
-          SwitchListTile.adaptive(
-            title: const Text('Extra Special Correction'),
-            subtitle: Text('ES log-bias = ${_engine.selectedBias}. ${_engine.biasEnabled ? "ON" : "OFF"}. Batch records retain the setting used at inference.'),
-            value: _engine.biasEnabled,
-            onChanged: !_isModelLoaded || _isProcessing ? null : (enabled) {
-              setState(() {
-                _engine.biasEnabled = enabled;
-                _result = _result?.withBiasEnabled(enabled);
-              });
-            },
-          ),
           // Model loading / error banner
           if (_isModelLoading) ...[
             Container(
@@ -1275,9 +1462,9 @@ class _CinnamonHomeState extends State<CinnamonHome> {
                       ),
                     ),
 
-                    Text('Original: ${kClassDisplayNames[_result!.rawLabel]} — ${(_result!.rawConfidence * 100).toStringAsFixed(1)}%'),
-                    Text('Corrected: ${kClassDisplayNames[_result!.correctedLabel]} — ${(_result!.correctedConfidence * 100).toStringAsFixed(1)}%'),
-                    Text('Final grade uses ${_result!.biasEnabled ? "corrected" : "original"} probabilities. Confidence is not accuracy.'),
+                    Text('Model: ${_engine.modelVersion}'),
+                    Text('Predicted grade: ${kClassDisplayNames[_result!.label]}'),
+                    Text('Top-class confidence: ${(_result!.confidence * 100).toStringAsFixed(1)}% — confidence is not accuracy.'),
                     const SizedBox(height: 8),
                     // Predicted Grade & Confidence Badge
                     Row(
@@ -1407,7 +1594,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
                                   ),
                                 ),
                                 Text(
-                                  '${(_result!.rawProbs[i] * 100).toStringAsFixed(1)}% / ${(_result!.correctedProbs[i] * 100).toStringAsFixed(1)}%',
+                                  '${(_result!.probs[i] * 100).toStringAsFixed(1)}%',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: isTop ? FontWeight.bold : FontWeight.w500,
@@ -1629,8 +1816,8 @@ class _CinnamonHomeState extends State<CinnamonHome> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
-              'Input: 384x384 NCHW | ES log-bias: 0.6 | Gate: 0.52 | YOLOv8s-cls\n'
-              'Predictions are research estimates. Offline inference runs entirely on-device.',
+              'Input: ${_engine.modelInputWidth}x${_engine.modelInputHeight} NCHW | Confidence gate: 0.52 | Single YOLOv8s-cls ONNX\n'
+              'Predictions are model estimates. Confirm grades with an expert during field validation.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
             ),
