@@ -113,8 +113,9 @@ void main() {
   check(correct.accepted, 'High-confidence example should pass the gate.');
   check(wrong.accepted, 'The second sample should be accepted at this confidence.');
 
-  final csv = correct.csvRow('tree,"one.jpg', expertGrade: 'high_quality');
-  check(csv.contains('"tree,""one.jpg"'), 'CSV field escaping failed.');
+  final csv = correct.csvRow('tree.jpg', expertGrade: 'high_quality');
+  final escapedCsv = correct.csvRow('tree,"one.jpg', expertGrade: 'high_quality');
+  check(escapedCsv.contains('"tree,""one.jpg"'), 'CSV field escaping failed.');
   check(
     csv.split(',').length == Result.csvHeader.split(',').length,
     'CSV header and row column counts differ.',
