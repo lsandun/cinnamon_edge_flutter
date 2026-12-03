@@ -215,8 +215,8 @@ class EdgeEngine {
 
     for (var destination = 0; destination < destinationLength; destination++) {
       final center = (destination + 0.5) * scale;
-      final left = math.max(0, (center - support).floor());
-      final right = math.min(sourceLength, (center + support).ceil());
+      final int left = math.max(0, (center - support).floor()).toInt();
+      final int right = math.min(sourceLength, (center + support).ceil()).toInt();
       final items = <(int, double)>[];
       var weightSum = 0.0;
 
@@ -232,7 +232,7 @@ class EdgeEngine {
       if (weightSum.abs() < 1e-12) {
         items
           ..clear()
-          ..add((center.floor().clamp(0, sourceLength - 1), 1.0));
+          ..add((center.floor().clamp(0, sourceLength - 1).toInt(), 1.0));
       } else {
         for (var index = 0; index < items.length; index++) {
           final item = items[index];
@@ -286,9 +286,9 @@ class EdgeEngine {
           x,
           y,
           img.ColorRgb8(
-            red.round().clamp(0, 255),
-            green.round().clamp(0, 255),
-            blue.round().clamp(0, 255),
+            red.round().clamp(0, 255).toInt(),
+            green.round().clamp(0, 255).toInt(),
+            blue.round().clamp(0, 255).toInt(),
           ),
         );
       }
@@ -303,8 +303,8 @@ class EdgeEngine {
       modelInputWidth / oriented.width,
       modelInputHeight / oriented.height,
     );
-    final resizedWidth = math.max(1, (oriented.width * ratio).round());
-    final resizedHeight = math.max(1, (oriented.height * ratio).round());
+    final int resizedWidth = math.max(1, (oriented.width * ratio).round()).toInt();
+    final int resizedHeight = math.max(1, (oriented.height * ratio).round()).toInt();
 
     final resized = resizeInterpolation == 'lanczos3'
         ? _resizeLanczos3(oriented, resizedWidth, resizedHeight)
@@ -800,7 +800,7 @@ class _CinnamonHomeState extends State<CinnamonHome> {
 
     final csvContent = '${_csvRows.join('\n')}\n';
     final reportText = _buildFullResearchReport();
-    final reportJson = const JsonEncoder.withIndent('  ').convert(
+    final reportJson = JsonEncoder.withIndent('  ').convert(
       _evaluation.jsonData(
         modelVersion: _engine.modelVersion,
         modelSha256: _engine.modelSha256,
