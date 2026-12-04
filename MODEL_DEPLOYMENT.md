@@ -1,38 +1,107 @@
-# CinnaGrade AI research deployment
+# CinnaGrade AI — single-model deployment and thesis field evaluation
 
-The bundled ONNX graph is the clean-data model exported on 2026-10-19. Its metadata declares the class order `extra_special, high_quality, low_quality, medium_quality`; its input is float32 `images` `[1,3,384,384]` and output is `output0` `[1,4]`. The graph ends in Softmax. `assets/models/deployment_manifest.json` binds the model SHA-256 to these deployment settings.
+## Deployment architecture
 
-The app preserves RGB, EXIF orientation, aspect-ratio-preserving cubic resize, a 384-pixel canvas with RGB 128 padding, [0,1] normalization, and NCHW layout. No second Softmax or previous experiment's temperature is applied to this model's probabilities. Cross-language preprocessing equivalence still requires research reference fixtures; none were supplied.
+The Flutter application runs one four-class ONNX classifier for both Single Tree Scan and Batch Analysis. It loads one ONNX Runtime session from:
 
-Extra Special correction multiplies probability index 0 by `exp(0.6)` and renormalizes all four classes. This is the requested validation-selected log-bias, not an embedded model change or an accuracy guarantee. It defaults ON for this exact clean model. The switch updates the current single-image final grade and subsequent inference; saved/batch results retain their inference setting. Original and corrected probabilities remain available in either mode. Deploying another model requires a matching, verified manifest; never copy this model's calibration to an older model automatically.
+`assets/models/frozen_yolov8s_fp32_384.onnx`
 
-Both single-image and batch exports share the 30-column research CSV schema. Rows retain full image SHA-256 fingerprints, model identity, correction setting, original/corrected/final predictions, expert labels, real Stopwatch timings, runtime, provider, and load status. Raw inference time includes output retrieval through the plugin; total time includes input preparation and post-processing, but excludes model initialization and UI animation. Millisecond rounding can legitimately produce zero for fast post-processing.
+The research notebook has two separate roles:
 
-Repeated taps with identical prediction/setting/expert label are suppressed. Full exports retain separate intentional prediction records. Evaluation uses only expert-labelled images, deduplicates by fingerprint using the latest saved label/result, and reports paired original/corrected accuracy, class precision/recall/F1, macro F1, and confusion matrices. Rows are expert classes and columns are predictions. Undefined precision/recall use zero and support is shown; small samples are descriptive, not field validation.
+1. **Research teacher:** the original four-class YOLOv8s model and three independent High/Medium experts. For a YOLO prediction that is both High/Medium and below the frozen Teacher rejection threshold, all three experts are run and a 2-out-of-3 decision replaces that rejected High/Medium prediction.
+2. **Deployment student:** one four-class YOLOv8s-cls Student distilled from the frozen teacher. This is the intended Flutter deployment artifact. The three expert ONNX files are not required by the Flutter app after the Student has been trained and verified.
 
-## Validation commands
+The intended Student model filename is `frozen_yolov8s_fp32_384.onnx`. The ONNX model and its matching `deployment_manifest.json` must always be replaced together.
 
-```sh
+## Majority-vote coverage: correct interpretation
+
+The research recovery code routes only images whose initial YOLO top-1 class is High or Medium and whose maximum YOLO probability is below the Teacher threshold selected on the Teacher Validation partition.
+
+For every image successfully routed to the three experts, a 2-out-of-3 High/Medium result is produced. Therefore the recovery method has **100% automatic decision coverage conditional on the routed rejected High/Medium subset**. This means every image in that subset receives a vote-based decision; it does **not** mean every image in the entire dataset is routed, and it does **not** mean that every vote is correct. The final majority-recovery Test accuracy and rejected-subset accuracy are reported separately by the Colab notebook.
+
+The single-model Flutter app does not execute the three experts at runtime. It uses the distilled Student's four probabilities and its own confidence threshold selected from the group-disjoint `student_gate` partition. Low-confidence predictions are flagged for retake or expert grading. The app must not report the Teacher's 100% conditional routing coverage as its own coverage.
+
+## Model and manifest contract
+
+The app reads and validates the manifest at `assets/models/deployment_manifest.json`:
+
+- ONNX file SHA-256 (the app rejects a mismatched manifest/model pair).
+- Input tensor name and shape.
+- Output tensor name and shape.
+- Whether the output is already probabilities or is logits.
+- Four-class output order: `extra_special, high_quality, low_quality, medium_quality`.
+- Input color space, resize/letterbox geometry, interpolation, padding value, layout, and normalization.
+- Student confidence-gate threshold.
+
+The Student export generated by the app-ready Colab notebook declares:
+
+- Input: `images`, FP32, `[1, 3, 384, 384]`.
+- Output: `probabilities`, FP32, `[1, 4]`, normalized probabilities.
+- Class order: `extra_special, high_quality, low_quality, medium_quality`.
+- Preprocessing: EXIF orientation corrected; RGB; aspect-preserving letterbox; 384 × 384; padding RGB 128; PIL Lanczos resize; NCHW; divide values by 255.
+- Gate: a confidence threshold selected after Student training using labels from the predeclared, group-disjoint `student_gate` partition.
+
+The fixed batch-one ONNX export is intended for Flutter's single-image inference flow. Its output is already softmax-normalized, so the app must not apply another Softmax.
+
+### Preprocessing parity
+
+The Dart app uses a separable Lanczos-3 resize when the manifest declares `interpolation: lanczos3`. The old bundled model's legacy manifest has no preprocessing block, so the app retains the previous cubic resize behavior for that model. The geometry, color order, padding, and normalization are manifest-driven.
+
+The custom Dart Lanczos-3 implementation has not yet been proven bit-for-bit identical to Pillow on the target device. The notebook validates PyTorch ↔ ONNX probability parity on Validation fixtures, but that alone does not validate Dart preprocessing. Before making a deployment-equivalence claim, create shared reference-image fixtures containing the Pillow-preprocessed tensor and expected Python ONNX probabilities, then compare Flutter's tensor and output against them within a predeclared tolerance.
+
+## Extra Special bias
+
+The previous Extra Special log-bias of 0.6 and its UI switch have been removed from the current Flutter code path. No previous bias, temperature, or calibration value is copied to the new Student model. The Student's probabilities are used directly. Any future calibration would need to be selected on a calibration split and recorded in a new model manifest.
+
+## Thesis field reports from the phone
+
+The app only calculates field accuracy for images with an expert grade explicitly selected and saved by the operator. A prediction confidence value is not an accuracy value.
+
+The Research Evaluation panel can display a full field report and export a pack containing:
+
+- CSV prediction log (all saved scans, including scans without an expert grade).
+- TXT narrative report (expert-labelled unique images only).
+- JSON report (full report plus each expert-labelled image's prediction, probabilities, fingerprint, confidence, and timing).
+
+The report includes unique expert-labelled sample count; overall accuracy; Wilson 95% accuracy interval; balanced accuracy; macro precision, recall, and F1; weighted F1; multiclass MCC; Cohen's kappa; confidence-gate coverage; accepted-subset and flagged-subset accuracy; per-class support, precision, recall, F1, specificity, TP/FP/FN/TN; and a confusion matrix. Confusion-matrix rows are expert/actual labels and columns are model predictions. Duplicate SHA-256 fingerprints are counted once in the metrics, using the latest saved result and expert label.
+
+On Android, the research history is stored in the app's documents directory under a filename tied to the current model SHA-256. This prevents records from a previous ONNX model from being mixed into the new model's field report. The CSV, TXT, and JSON report files are saved in `cinnagrade_research_reports` and opened in the Android share sheet for export.
+
+These phone reports are descriptive field observations. They do not replace the controlled held-out Test metrics, group-bootstrap intervals, per-seed comparisons, or statistical tests generated by the Colab thesis notebook.
+
+## Install the final Student model
+
+After the app-ready Colab notebook has completed successfully, it writes both a model and a matching manifest. The easiest app-ready pair is:
+
+- `edge/frozen_yolov8s_fp32_384.onnx`
+- `edge/deployment_manifest.json`
+
+It also keeps a copy in `edge/distilled_single_model/`. Copy the top-level pair into the Flutter repository's `assets/models/` folder, replacing the old ONNX asset and manifest together. Do not edit the SHA-256 by hand. The app calculates the ONNX hash at load time and refuses to load if the manifest does not match.
+
+The notebook also writes its detailed metrics, tables, figures, test predictions, confidence-gate selection status, and Student-vs-Teacher comparisons under the experiment output folder. Only install the Student model after reviewing its untouched Test accuracy, class-wise recall/F1, gate coverage, and accepted-subset accuracy.
+
+## Build and install on Huawei Y7a
+
+The checked-in Android app uses minSdk 24; the Huawei Y7a's Android 10 (API 29) is above that minimum. The app uses the ONNX Runtime CPU provider on Android.
+
+From PowerShell in the project checkout:
+
+```powershell
+git checkout feature/distilled-single-model-thesis-app
+git pull --ff-only origin feature/distilled-single-model-thesis-app
+flutter clean
 flutter pub get --enforce-lockfile
-flutter analyze --no-pub
-dart --disable-dart-dev test/research_prediction_test.dart
-flutter build web --no-pub --no-web-resources-cdn
-flutter build apk --release --no-pub
+flutter analyze
+dart test/research_prediction_test.dart
+flutter build apk --release
 ```
 
-The dependency-free Dart test exits nonzero on failures and covers class ordering, ES reweighting, probability normalization, invalid inputs, stable Softmax, ON/OFF grade selection, CSV consistency/escaping, and paired unique-image evaluation. Dependency declarations and lockfile are unchanged.
+The APK is expected at:
 
-Web uses the existing ONNX Runtime Web CDN script and therefore requires network access for that runtime; only Android inference is intended to be fully offline. The web build command bundles Flutter renderer resources locally. Android uses the CPU provider, with no new Google Play Services dependency. Flutter 3.32.0 configures minimum Android SDK 21, below the Huawei Y7a's Android 10 (API 29); actual APK/device testing is still required.
+`build\app\outputs\flutter-apk\app-release.apk`
 
-The expected Android output after a successful release build is `build/app/outputs/flutter-apk/app-release.apk`. No APK was produced in this cloud machine because its Android SDK is absent. No device accuracy or phone latency claim is made.
+The GitHub Actions workflow also runs analysis/tests and builds an APK artifact. A successful APK build is not the same as successful inference on a Huawei Y7a. Install the APK on the actual phone and verify camera/gallery scan, all four class probabilities, batch analysis, offline operation, report persistence after closing/reopening the app, sharing the CSV/TXT/JSON report pack, memory use, and real inference latency.
 
-## Validation performed in this cloud machine
+## Current verification status
 
-- Frozen-lockfile dependency installation passed; static analysis reported no issues.
-- The Dart unit checks passed. No package upgrade or lockfile change was needed.
-- Flutter Web release build passed with locally bundled renderer resources. The build emitted a Cupertino icon-font warning; the application still compiled successfully.
-- Chromium initialized the real model, selected an existing repository PNG through Gallery, and displayed original/corrected confidences and all four paired probabilities with correction ON. The test inspected Flutter accessibility labels as well as page text. CDN runtime artifacts were fetched through the system TLS-verifying client during this browser check because Chromium does not trust the cloud proxy CA; the trust store was not changed. Cloud font-network failures limit visual verification. This is a technical smoke check using an app icon, not a cinnamon accuracy evaluation.
-- Python ONNX schema checking, native CPU initialization, and inference on two distinct repository PNGs passed, with finite normalized four-class outputs that differed between inputs. No numerical Flutter/Python parity claim is made without shared research fixtures.
-- Android release build was attempted and stopped because no Android SDK is installed. No APK or Huawei device test result is available.
-
-Pre-change application files and package manifests were backed up outside the checkout at `/workspace/backups/cinnamon-edge-before-es-bias/`.
+The current repository still contains the older bundled ONNX binary until the final Student ONNX is exported from Colab and installed as a matching file/manifest pair. The feature branch updates the app loader and UI for the Student manifest, removes the 0.6 bias, adds model-specific field-history persistence and full report exports, and adds a CI APK build workflow. The new Student training, its actual Test accuracy, Android build, and Huawei Y7a device test must still be completed before claiming those results.

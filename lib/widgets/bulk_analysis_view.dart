@@ -476,7 +476,7 @@ class _BulkAnalysisViewState extends State<BulkAnalysisView> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text('${(r.confidence * 100).toStringAsFixed(1)}%', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: r.accepted ? const Color(0xFF2E7D32) : const Color(0xFFC62828))),
-                        Text(r.accepted ? 'Accepted' : 'Flagged (<52%)', style: TextStyle(fontSize: 9.5, color: r.accepted ? const Color(0xFF2E7D32) : const Color(0xFFC62828))),
+                        Text(r.accepted ? 'Accepted' : 'Flagged (<${(r.gateThreshold * 100).toStringAsFixed(1)}%)', style: TextStyle(fontSize: 9.5, color: r.accepted ? const Color(0xFF2E7D32) : const Color(0xFFC62828))),
                       ],
                     ),
                   ),
@@ -484,11 +484,11 @@ class _BulkAnalysisViewState extends State<BulkAnalysisView> {
               ),
               const SizedBox(height: 14),
 
-              Text('Original: ${kClassDisplayNames[r.rawLabel]} (${(r.rawConfidence * 100).toStringAsFixed(1)}%)'),
-              Text('Corrected: ${kClassDisplayNames[r.correctedLabel]} (${(r.correctedConfidence * 100).toStringAsFixed(1)}%)'),
-              Text('Final grade uses ${r.biasEnabled ? "corrected" : "original"} probabilities. Confidence is not accuracy.'),
-              // Probabilities
-              const Text('Probabilities: Original / Corrected:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              Text('Model: ${r.modelVersion}'),
+              Text('Predicted grade: ${kClassDisplayNames[r.label]}'),
+              Text('Top-class confidence: ${(r.confidence * 100).toStringAsFixed(1)}%. Confidence is not accuracy.'),
+              // Model probabilities
+              const Text('Class probabilities:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               const SizedBox(height: 8),
               ...List.generate(4, (idx) {
                 final c = kClasses[idx];
@@ -502,7 +502,7 @@ class _BulkAnalysisViewState extends State<BulkAnalysisView> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(kClassDisplayNames[c] ?? c, style: TextStyle(fontSize: 11.5, fontWeight: isTop ? FontWeight.bold : FontWeight.normal)),
-                          Text('${(r.rawProbs[idx] * 100).toStringAsFixed(1)}% / ${(r.correctedProbs[idx] * 100).toStringAsFixed(1)}%', style: TextStyle(fontSize: 11.5, fontWeight: isTop ? FontWeight.bold : FontWeight.normal)),
+                          Text('${(r.probs[idx] * 100).toStringAsFixed(1)}%', style: TextStyle(fontSize: 11.5, fontWeight: isTop ? FontWeight.bold : FontWeight.normal)),
                         ],
                       ),
                       const SizedBox(height: 2),
