@@ -23,6 +23,47 @@ Every image that enters that rejected High/Medium subset is passed to all three 
 
 The single-model Flutter deployment does not execute the three experts or claim their 100% conditional routing coverage. It applies the Student model's own Validation-selected confidence gate and flags lower-confidence predictions for human review.
 
+## 📱 Mobile App UI & Workflow
+
+CinnaGrade AI is designed around a mobile field workflow: capture or select a cinnamon bark photo, run on-device ONNX inference, review the four-class prediction, and optionally record an expert-confirmed grade for research evaluation.
+
+> **UI preview note:** The screens below are source-derived mobile mockups based on the current Flutter widgets and workflow. They are not photographs or screenshots captured from a running phone. Example filenames, probabilities, progress values, counts, and timings are illustrative placeholders—not actual model predictions, field results, or performance measurements.
+
+### 1. Single Tree Scan — Capture or Select a Bark Photo
+
+![CinnaGrade AI mobile single tree scan screen](docs/images/mobile-single-tree-scan.svg)
+
+Choose **Take Photo** to capture a sample with the camera or **Gallery** to select an existing image. The app prepares the image using the model's declared preprocessing contract (including orientation handling, RGB conversion, and 384 × 384 letterboxing) before inference.
+
+### 2. On-Device Classification — Review the Result
+
+![CinnaGrade AI mobile classification result screen](docs/images/mobile-classification-result.svg)
+
+The app displays the predicted cinnamon grade, top-class confidence, and probabilities for all four classes:
+
+- Extra Special (Alba / C5)
+- High Quality (C5 / M5)
+- Medium Quality (M4 / H1)
+- Low Quality (H2 / Quillings)
+
+The confidence gate identifies lower-confidence predictions for a retake or expert review. **Confidence is not accuracy.** The operator can optionally select an expert ground-truth grade and save the prediction to the research CSV.
+
+### 3. Batch Analysis — Inspect Multiple Samples
+
+![CinnaGrade AI mobile batch analysis screen](docs/images/mobile-batch-analysis.svg)
+
+Select multiple bark photos for sequential batch inference. The batch screen provides processing progress, pause/resume and stop controls, quality-distribution counters, average latency per image, search, grade/status filters, grid or list views, and batch CSV export.
+
+### 4. Research Evaluation — Record Expert Labels and Export Reports
+
+![CinnaGrade AI mobile research evaluation screen](docs/images/mobile-research-evaluation.svg)
+
+When an expert grade is entered, the Research Evaluation panel calculates descriptive field metrics using unique image SHA-256 fingerprints. The full report includes accuracy with a Wilson 95% confidence interval, balanced accuracy, precision/recall/F1, MCC, Cohen's kappa, confidence-gate coverage, per-class metrics, and a confusion matrix.
+
+Use **Export Thesis Pack** to share the field-evaluation TXT report, JSON report, and prediction CSV. These descriptive field observations do not replace the controlled held-out Test-set evaluation produced by the research notebook.
+
+---
+
 ## Flutter application behavior
 
 - One ONNX Runtime session is loaded and shared by Single Tree Scan and Batch Analysis.
