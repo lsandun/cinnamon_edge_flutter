@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="1120" viewBox="0 0 540 1120">
+ <rect width="540" height="1120" fill="#edf2ec"/>
+ <rect x="28" y="10" width="484" height="1100" rx="50" fill="#1a211d" stroke="none" stroke-width="1"/>
+ <rect x="40" y="22" width="460" height="1076" rx="40" fill="#f7f9f6" stroke="none" stroke-width="1"/>
+ <rect x="208" y="29" width="124" height="17" rx="9" fill="#1a211d" stroke="none" stroke-width="1"/>
+ <text x="66" y="68" font-family="Arial,Helvetica,sans-serif" font-size="12" fill="#344238" font-weight="700" text-anchor="start">9:41</text>
+ <text x="445" y="68" font-family="Arial,Helvetica,sans-serif" font-size="12" fill="#344238" font-weight="700" text-anchor="end">●  ▮  ▰</text>
+ <rect x="57" y="88" width="36" height="36" rx="10" fill="#e4efe7" stroke="none" stroke-width="1"/>
+ <text x="75" y="113" font-family="Arial,Helvetica,sans-serif" font-size="20" fill="#1b4d3e" font-weight="700" text-anchor="middle">✦</text>
+ <text x="105" y="105" font-family="Arial,Helvetica,sans-serif" font-size="19" fill="#152b20" font-weight="700" text-anchor="start">CinnaGrade AI</text>
+ <text x="105" y="124" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#6d7b70" font-weight="400" text-anchor="start">Offline Research Prototype</text>
+ <rect x="357" y="94" width="126" height="23" rx="11" fill="#e8f5e9" stroke="none" stroke-width="1"/><text x="420" y="110" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#2e7d32" font-weight="700" text-anchor="middle">OFFLINE READY</text>
+ <rect x="56" y="143" width="428" height="48" rx="12" fill="#edf1ed" stroke="none" stroke-width="1"/>
+ <rect x="60" y="147" width="210" height="40" rx="9" fill="#1b4d3e" stroke="none" stroke-width="1"/>
+ <text x="165" y="172" font-family="Arial,Helvetica,sans-serif" font-size="12" fill="#fff" font-weight="700" text-anchor="middle">◉  Single Tree Scan</text>
+ <text x="375" y="172" font-family="Arial,Helvetica,sans-serif" font-size="12" fill="#536256" font-weight="700" text-anchor="middle">▦  Batch Analysis</text>
+ 
+ <text x="64" y="218" font-family="Arial,Helvetica,sans-serif" font-size="16" fill="#1e3125" font-weight="700" text-anchor="start">Scan a cinnamon bark sample</text>
+ <text x="64" y="239" font-family="Arial,Helvetica,sans-serif" font-size="11" fill="#738076" font-weight="400" text-anchor="start">Capture a clear photo or select one from your gallery.</text>
+ <rect x="58" y="258" width="204" height="46" rx="10" fill="#1b4d3e" stroke="none" stroke-width="1"/>
+ <text x="160" y="287" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#fff" font-weight="700" text-anchor="middle">▣  Take Photo</text>
+ <rect x="274" y="258" width="210" height="46" rx="10" fill="#fff" stroke="#1b4d3e" stroke-width="1.5"/>
+ <text x="379" y="287" font-family="Arial,Helvetica,sans-serif" font-size="14" fill="#1b4d3e" font-weight="700" text-anchor="middle">▧  Gallery</text>
+ <rect x="58" y="322" width="426" height="300" rx="16" fill="#fff" stroke="#e2e9e3" stroke-width="1"/>
+ <text x="80" y="353" font-family="Arial,Helvetica,sans-serif" font-size="12" fill="#55665a" font-weight="700" text-anchor="start">Selected image preview</text>
+ <rect x="78" y="368" width="386" height="224" rx="12" fill="#d9d2c5" stroke="none" stroke-width="1"/><rect x="82" y="372" width="378" height="216" rx="10" fill="#cbd4c0"/><path d="M 88 388 q 22 30 4 70 t 3 100" stroke="#547449" stroke-width="12" opacity=".55" fill="none"/><path d="M 146 388 q 22 30 4 70 t 3 100" stroke="#71875b" stroke-width="15" opacity=".55" fill="none"/><path d="M 204 388 q 22 30 4 70 t 3 100" stroke="#8d9a70" stroke-width="18" opacity=".55" fill="none"/><path d="M 262 388 q 22 30 4 70 t 3 100" stroke="#456d43" stroke-width="12" opacity=".55" fill="none"/><path d="M 320 388 q 22 30 4 70 t 3 100" stroke="#547449" stroke-width="15" opacity=".55" fill="none"/><path d="M 378 388 q 22 30 4 70 t 3 100" stroke="#71875b" stroke-width="18" opacity=".55" fill="none"/><path d="M 243.98 373 C 216.96 410, 267.14 433, 240.12 472 S 220.82 558, 251.70000000000002 587 L 367.5 587 C 344.34 544, 375.22 509, 336.62 472 S 371.36 415, 344.34 373 Z" fill="#79583d"/><path d="M 247.84 392 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#4b3a2d" stroke-width="3" opacity=".8"/><path d="M 262.84000000000003 410 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#b28a60" stroke-width="3" opacity=".8"/><path d="M 277.84000000000003 428 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#4b3a2d" stroke-width="3" opacity=".8"/><path d="M 292.84000000000003 446 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#b28a60" stroke-width="3" opacity=".8"/><path d="M 247.84 464 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#4b3a2d" stroke-width="3" opacity=".8"/><path d="M 262.84000000000003 482 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#b28a60" stroke-width="3" opacity=".8"/><path d="M 277.84000000000003 500 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#4b3a2d" stroke-width="3" opacity=".8"/><path d="M 292.84000000000003 518 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#b28a60" stroke-width="3" opacity=".8"/><path d="M 247.84 536 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#4b3a2d" stroke-width="3" opacity=".8"/><path d="M 262.84000000000003 554 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#b28a60" stroke-width="3" opacity=".8"/><path d="M 277.84000000000003 572 q -8 12 6 20 q 14 -8 4 -18" fill="none" stroke="#4b3a2d" stroke-width="3" opacity=".8"/><path d="M 93 562 q 40 -25 78 -5 M 364 572 q 35 -38 82 -8" stroke="#526d43" stroke-width="6" fill="none" opacity=".8"/>
+ <text x="80" y="610" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#738076" font-weight="400" text-anchor="start">sample_cinnamon_bark.jpg</text>
+ <rect x="58" y="640" width="426" height="78" rx="14" fill="#eaf3ec" stroke="#d8e6da" stroke-width="1"/>
+ <text x="80" y="670" font-family="Arial,Helvetica,sans-serif" font-size="13" fill="#1b4d3e" font-weight="700" text-anchor="start">Image preparation</text>
+ <text x="80" y="694" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#68776c" font-weight="400" text-anchor="start">EXIF correction  •  RGB  •  384 × 384 letterbox</text>
+ <rect x="58" y="735" width="426" height="108" rx="14" fill="#fff" stroke="#e2e9e3" stroke-width="1"/>
+ <text x="80" y="766" font-family="Arial,Helvetica,sans-serif" font-size="13" fill="#1e3125" font-weight="700" text-anchor="start">On-device inference flow</text>
+ <circle cx="89" cy="792" r="4" fill="#2e7d32"/><text x="103" y="796" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#5a6a5e" font-weight="400" text-anchor="start">Preprocess image</text><circle cx="89" cy="810" r="4" fill="#2e7d32"/><text x="103" y="814" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#5a6a5e" font-weight="400" text-anchor="start">Run ONNX model</text><circle cx="89" cy="828" r="4" fill="#2e7d32"/><text x="103" y="832" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#5a6a5e" font-weight="400" text-anchor="start">Validate 4 class probabilities</text>
+ <rect x="58" y="864" width="426" height="86" rx="13" fill="#fff7e8" stroke="#f1dfbc" stroke-width="1"/>
+ <text x="78" y="892" font-family="Arial,Helvetica,sans-serif" font-size="12" fill="#8a5b19" font-weight="700" text-anchor="start">Field-use reminder</text>
+ <text x="78" y="916" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#806d4c" font-weight="400" text-anchor="start">Use a clear, well-lit bark photo for more useful input.</text>
+ <text x="270" y="990" font-family="Arial,Helvetica,sans-serif" font-size="10" fill="#526357" font-weight="600" text-anchor="middle">Camera or gallery → image preparation → ONNX inference</text>
+
+ <text x="270" y="1074" font-family="Arial,Helvetica,sans-serif" font-size="9" fill="#7d887f" font-weight="700" text-anchor="middle">SOURCE-DERIVED MOBILE UI PREVIEW  •  NOT A DEVICE SCREENSHOT</text>
+ </svg>
